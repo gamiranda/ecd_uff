@@ -1,0 +1,494 @@
+---
+title: "Regressão Logistica - Enem 2025"
+subtitle: "Aprendizado Supervisionado I"
+author: "Gabriel Miranda"
+format:
+  pdf:
+    toc: false
+    number-sections: true
+    geometry:
+      - top=20mm
+      - bottom=20mm
+      - left=20mm
+      - right=20mm
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+\newpage
+
+# Treino dos modelos
+
+```{r message = FALSE, warning = FALSE}
+# install.packages("tidyverse")
+# install.packages("caret")
+# install.packages("glmnet")
+# install.packages("knitr")
+# install.packages("kableExtra")
+
+library(tidyverse)
+library(caret)
+library(glmnet)
+library(knitr)
+library(kableExtra)
+
+set.seed(2026)
+```
+
+```{r message = FALSE, include = FALSE, warning = FALSE}
+
+base_treino = read_csv2("Aprendizado Supervisionado I/base_treino_final.csv")
+base_teste  = read_csv2("Aprendizado Supervisionado I/base_teste_bruta.csv")
+
+p80_media_mat = quantile(base_treino |>
+                            filter(NUM_INSCRITOS >= 20) |>
+                            select(MEDIA_NOTA_MT) |>
+                            pull(), prob = 0.7)
+```
+
+O objetivo desse relatório é identificar as caracteristicas das escolas que ficaram acima do percentil 80 (`r round(p80_media_mat, 2)`) da média da nota de matemática no Enem 2025
+
+```{r}
+treino = base_treino |>
+  filter(NUM_INSCRITOS >= 20) |>
+  mutate(Y = ifelse(MEDIA_NOTA_MT >= p80_media_mat,1,0)) |>
+  select(
+    Y,
+    NO_REGIAO,
+    TP_DEPENDENCIA_ADM_ESC,
+    TP_LOCALIZACAO_ESC,
+    IN_AGUA_REDE_PUBLICA,
+    IN_ENERGIA_REDE_PUBLICA,
+    IN_ENERGIA_RENOVAVEL,
+    IN_ESGOTO_REDE_PUBLICA,
+    IN_LIXO_SERVICO_COLETA,
+    IN_ALMOXARIFADO,
+    IN_AREA_VERDE,
+    IN_AUDITORIO,
+    IN_BIBLIOTECA,
+    IN_LABORATORIO_CIENCIAS,
+    IN_LABORATORIO_INFORMATICA,
+    IN_PATIO_COBERTO,
+    IN_PATIO_DESCOBERTO,
+    IN_PARQUE_INFANTIL,
+    IN_QUADRA_ESPORTES,
+    QT_SALAS_UTILIZADAS_DENTRO,
+    QT_SALAS_UTILIZADAS_FORA,  
+    IN_INTERNET_ALUNOS,
+    IN_BANDA_LARGA,
+    QT_PROF_ADMINISTRATIVOS,
+    QT_PROF_SERVICOS_GERAIS,
+    QT_PROF_BIBLIOTECARIO,
+    QT_PROF_PSICOLOGO,
+    QT_MAT_INF,
+    QT_MAT_FUND_AI,
+    QT_MAT_FUND_AF,
+    QT_MAT_MED_D,
+    QT_MAT_MED_N,
+    QT_TRANSP_PUBLICO,
+    EQUI_COMP_POR_ALUNO,
+    FREQ_MAT_BAS_FEM,
+    FREQ_MAT_BAS_BRANCA,
+    FREQ_MAT_BAS_PRETA,
+    FREQ_MAT_BAS_PARDA,
+    FREQ_MAT_BAS_AMARELA,
+    FREQ_MAT_BAS_INDIGENA,
+    MEDIA_ALUNOS_POR_TURMA_INF,
+    MEDIA_ALUNOS_POR_TURMA_FUND,
+    MEDIA_ALUNOS_POR_TURMA_MED_D,
+    MEDIA_ALUNOS_POR_TURMA_MED_N,
+    QT_DOC_INF_POR_ALUNO,
+    QT_DOC_FUND_POR_ALUNO,
+    QT_DOC_MED_POR_ALUNO,
+    FREQ_DOC_BAS_ESCO_EM,
+    FREQ_DOC_BAS_ESCO_SUP_GRAD_LICEN,
+    FREQ_DOC_BAS_ESCO_SUP_GRAD_SLICEN,
+    FREQ_DOC_BAS_ESCO_SUP_POS_ESPEC,
+    FREQ_DOC_BAS_ESCO_SUP_POS_MESTRA,
+    FREQ_DOC_BAS_ESCO_SUP_POS_DOUTO  
+  )
+
+teste = base_teste %>%
+  mutate(Y = ifelse(MEDIA_NOTA_MT >= p80_media_mat,1,0)) %>%
+  select(colnames(treino)) %>%
+  na.omit()
+
+```
+
+# Treinando os modelos
+
+## Modelo completo
+
+```{r}
+modelo_completo = glm(
+  Y ~ . ,
+  family = binomial(link = "logit"), 
+  data = treino)
+
+summary(modelo_completo)
+```
+
+\newpage
+
+## Modelo stepwise
+
+```{r cache = TRUE}
+modelo_step <- step(
+  modelo_completo,
+  direction = "both",
+  trace = 0)
+summary(modelo_step)
+```
+
+\newpage
+
+## Modelo reduzido
+
+```{r}
+modelo_reduzido = 
+  glm(formula = Y ~ 
+        TP_DEPENDENCIA_ADM_ESC
+      + TP_LOCALIZACAO_ESC
+      + IN_AUDITORIO
+      + IN_LABORATORIO_CIENCIAS 
+      + QT_PROF_ADMINISTRATIVOS
+      + QT_PROF_SERVICOS_GERAIS
+      + QT_PROF_PSICOLOGO 
+      + FREQ_MAT_BAS_FEM
+      + FREQ_MAT_BAS_PRETA
+      + MEDIA_ALUNOS_POR_TURMA_MED_D
+      + QT_DOC_MED_POR_ALUNO,
+      family = binomial(link = "logit"), 
+    data = treino)
+summary(modelo_reduzido)
+```
+
+\newpage
+
+### Calculando Odds Ratio
+
+```{r}
+alfa = 0.05
+z = qnorm(p = 1-alfa/2)
+tabela = summary(modelo_reduzido)$coefficients
+LI_beta = tabela[,"Estimate"] - z*tabela[,"Std. Error"]
+LU_beta = tabela[,"Estimate"] + z*tabela[,"Std. Error"]
+OR = exp(tabela[,"Estimate"])
+LI_OR = exp(LI_beta)
+LU_OR = exp(LU_beta)
+
+tabela = as.data.frame(tabela)
+tabela = tabela |> cbind(data.frame(LI_beta,LU_beta,LI_OR,OR,LU_OR))
+colnames(tabela) = c("Estimate","Std. Error","z value","Pr(>|z|)","LI beta","LU beta","L. Inf. OR","OR","L. Sup. OR")
+kable(
+  tabela |> select("OR", "L. Inf. OR", "L. Sup. OR"),
+  digits = 2,
+  caption = "Odds Ratio para o modelo reduzido"
+)
+```
+
+\newpage
+
+## Modelo LASSO
+
+```{r}
+x <- model.matrix(Y ~ ., treino)[, -1]
+y <- treino$Y 
+
+modelo_lasso <- cv.glmnet(
+  x,
+  y,
+  alpha = 1,
+  family = "binomial"
+)
+
+coef(modelo_lasso, s = "lambda.min")
+```
+
+\newpage
+
+# Calculando as previsões e métricas
+
+## Treino
+
+```{r}
+pred_treino_completo  = predict(
+  modelo_completo, 
+  type = "response", 
+  newdata = treino)
+
+pred_treino_step  = predict(
+  modelo_step, 
+  type = "response", 
+  newdata = treino)
+
+pred_treino_reduzido  = predict(
+  modelo_reduzido, 
+  type = "response", 
+  newdata = treino)
+
+pred_treino_lasso  = predict(
+  modelo_lasso, 
+  newx = x,
+  type = "response",
+  s = "lambda.min")
+
+treino = treino |>
+  mutate(Y_pred_completo = pred_treino_completo,
+         Y_pred_step = pred_treino_step,
+         Y_pred_reduzido = pred_treino_reduzido,
+         Y_pred_lasso = pred_treino_lasso)
+
+rm(pred_treino_completo,pred_treino_step,pred_treino_reduzido,pred_treino_lasso)
+```
+
+```{r}
+EC = function(real,pred){
+  pred = ifelse(real==1 & pred < 0.001, 0.001, pred)
+  pred = ifelse(real==0 & pred > 0.999, 0.999, pred)
+  parcela = ifelse(real==1, log(pred),log(1-pred))
+  return(-mean(parcela))
+}
+```
+
+
+```{r}
+EC_treino_completo = EC(
+  real = treino$Y,
+  pred = treino$Y_pred_completo
+)
+
+EC_treino_step = EC(
+  real = treino$Y,
+  pred = treino$Y_pred_step
+)
+
+EC_treino_reduzido = EC(
+  real = treino$Y,
+  pred = treino$Y_pred_reduzido
+)
+
+EC_treino_lasso = EC(
+  real = treino$Y,
+  pred = treino$Y_pred_lasso
+)
+```
+
+```{r}
+library(pROC)
+
+ROC_treino_completo = 
+  roc(response  = treino$Y,
+      predictor = treino$Y_pred_completo)
+AUC_treino_completo = ROC_treino_completo$auc
+corte_completo = coords(
+  ROC_treino_completo,
+  x = "best",
+  best.method = "closest.topleft",
+  ret = c("threshold"),
+  transpose = FALSE
+)
+
+ROC_treino_step = 
+  roc(response  = treino$Y,
+      predictor = treino$Y_pred_step)
+AUC_treino_step = ROC_treino_step$auc
+corte_step = coords(
+  ROC_treino_step,
+  x = "best",
+  best.method = "closest.topleft",
+  ret = c("threshold"),
+  transpose = FALSE
+)
+
+ROC_treino_reduzido = 
+  roc(response  = treino$Y,
+      predictor = treino$Y_pred_reduzido)
+AUC_treino_reduzido = ROC_treino_reduzido$auc
+corte_reduzido = coords(
+  ROC_treino_reduzido,
+  x = "best",
+  best.method = "closest.topleft",
+  ret = c("threshold"),
+  transpose = FALSE
+)
+
+
+ROC_treino_lasso = 
+  roc(response  = treino$Y,
+      predictor = treino$Y_pred_lasso)
+AUC_treino_lasso = ROC_treino_lasso$auc
+corte_lasso = coords(
+  ROC_treino_lasso,
+  x = "best",
+  best.method = "closest.topleft",
+  ret = c("threshold"),
+  transpose = FALSE
+)
+
+```
+
+```{r}
+tabela_metricas <- data.frame(
+  Modelo = c("Completo", "Step", "Reduzido", "Lasso"),
+  EC = c(EC_treino_completo, EC_treino_step, EC_treino_reduzido, EC_treino_lasso),
+  AUC = as.numeric(c(AUC_treino_completo, AUC_treino_step, AUC_treino_reduzido, AUC_treino_lasso)),
+  `Ponto de Corte` = as.numeric(c(corte_completo[[1]], corte_step[[1]], corte_reduzido[[1]], corte_lasso[[1]]))
+)
+
+# Exibição com kable simples
+kable(
+  tabela_metricas,
+  digits = 4,
+  col.names = c("Modelo", "EC", "AUC", "Ponto de Corte"),
+  align = c("l", "c", "c", "c"),
+  caption = "Comparativo de Métricas do Conjunto de Treino"
+)
+```
+
+## Teste
+
+```{r}
+pred_teste_completo  = predict(
+  modelo_completo, 
+  type = "response", 
+  newdata = teste)
+
+pred_teste_step  = predict(
+  modelo_step, 
+  type = "response", 
+  newdata = teste)
+
+pred_teste_reduzido  = predict(
+  modelo_reduzido, 
+  type = "response", 
+  newdata = teste)
+
+x <- model.matrix(Y ~ ., teste)[, -1]
+
+pred_teste_lasso  = predict(
+  modelo_lasso, 
+  newx = x,
+  type = "response",
+  s = "lambda.min")
+
+teste = teste |>
+  mutate(
+    Y_pred_completo = pred_teste_completo,
+    Y_pred_step = pred_teste_step,
+    Y_pred_reduzido = pred_teste_reduzido,
+    Y_pred_lasso = pred_teste_lasso
+    ) |>
+  select(
+    Y,
+    Y_pred_completo,
+    Y_pred_step,
+    Y_pred_reduzido,
+    Y_pred_lasso
+  )
+
+rm(pred_teste_completo,pred_teste_step,pred_teste_reduzido,pred_teste_lasso)
+```
+
+```{r}
+EC_teste_completo = EC(
+  real = teste$Y,
+  pred = teste$Y_pred_completo
+)
+
+EC_teste_step = EC(
+  real = teste$Y,
+  pred = teste$Y_pred_step
+)
+
+EC_teste_reduzido = EC(
+  real = teste$Y,
+  pred = teste$Y_pred_reduzido
+)
+
+EC_teste_lasso = EC(
+  real = teste$Y,
+  pred = teste$Y_pred_lasso
+)
+```
+
+```{r}
+ROC_teste_completo = 
+  roc(response  = teste$Y,
+      predictor = teste$Y_pred_completo)
+AUC_teste_completo = ROC_teste_completo$auc
+
+ROC_teste_step = 
+  roc(response  = teste$Y,
+      predictor = teste$Y_pred_step)
+AUC_teste_step = ROC_teste_step$auc
+
+ROC_teste_reduzido = 
+  roc(response  = teste$Y,
+      predictor = teste$Y_pred_reduzido)
+AUC_teste_reduzido = ROC_teste_reduzido$auc
+
+ROC_teste_lasso = 
+  roc(response  = teste$Y,
+      predictor = teste$Y_pred_lasso)
+AUC_teste_lasso = ROC_teste_lasso$auc
+
+```
+
+```{r}
+tabela_metricas <- data.frame(
+  Modelo = c("Completo", "Step", "Reduzido", "Lasso"),
+  EC = c(EC_teste_completo, EC_teste_step, EC_teste_reduzido, EC_teste_lasso),
+  AUC = as.numeric(c(AUC_teste_completo, AUC_teste_step, AUC_teste_reduzido, AUC_teste_lasso)),
+  `Ponto de Corte` = as.numeric(c(corte_completo[[1]], corte_step[[1]], corte_reduzido[[1]], corte_lasso[[1]]))
+)
+
+# Exibição com kable simples
+kable(
+  tabela_metricas,
+  digits = 4,
+  col.names = c("Modelo", "EC", "AUC", "Ponto de Corte"),
+  align = c("l", "c", "c", "c"),
+  caption = "Comparativo de Métricas do Conjunto de Teste"
+)
+```
+
+```{r c}
+#| fig-align: center
+
+library(caret)
+classe = as.factor(ifelse(teste$Y_pred_reduzido < corte_reduzido$threshold,0,1))
+CM_reduzido = confusionMatrix(
+  reference = as.factor(teste$Y),
+  data = classe,
+  positive = "1")
+
+CM_reduzido
+```
+
+# Interpretação dos parâmetros
+
+### Tipo e Localização
+
+As variáveis do tipo de escola mostram um impacto expressivo na chance de a escola estar entre as 20% melhores em Matemática (acima do percentil 80). Em relação às escolas estaduais (categoria de referência), as escolas privadas apresentam a maior vantagem, com uma chance cerca de 54,07 vezes maior ($\text{OR} = 54,07$; $\beta = 3,99$) de atingir esse patamar de desempenho. As escolas federais também apresentam forte vantagem, aumentando a chance em aproximadamente 18,87 vezes ($\text{OR} = 18,87$; $\beta = 2,94$), enquanto as escolas municipais possuem chance 7,31 vezes maior ($\text{OR} = 7,31$; $\beta = 1,99$).
+
+Já a variável TP_LOCALIZACAO_ESCUrbana mostra que escolas situadas no ambiente urbano apresentam uma chance cerca de 3,82 vezes maior ($\text{OR} = 3,82$; $\beta = 1,34$) de ter sua média de Matemática acima do percentil 80 em comparação com escolas em ambientes rurais.
+
+### Estrutura
+
+Também podemos observar efeitos positivos na chance de alto desempenho pelo fato de a escola possuir auditório ($\text{OR} = 1,57$; $\beta = 0,45$) e laboratório de ciências ($\text{OR} = 1,69$; $\beta = 0,52$). Por outro lado, a média de alunos por turma no ensino médio (MEDIA_ALUNOS_POR_TURMA_MED_D) apresenta um efeito negativo estatisticamente significante ($\beta = -0,0114$; $p = 0,0014$), onde cada aluno adicional por turma reduz a chance da escola estar entre as 20% melhores em cerca de 1,1% ($\text{OR} = 0,989$).
+
+### Corpo técnico
+
+O modelo mostra que a quantidade de servidores administrativos (QT_PROF_ADMINISTRATIVOS) é estatisticamente significante ($\beta = 0,0462$), aumentando a chance de estar no percentil superior em cerca de 4,7% por profissional adicional ($\text{OR} = 1,05$). Em contrapartida, a quantidade de profissionais de serviços gerais (QT_PROF_SERVICOS_GERAIS, $p = 0,488$) e de psicólogos (QT_PROF_PSICOLOGO, $p = 0,712$) não apresentou efeito estatisticamente significante. Por fim, a razão de docentes de ensino médio por aluno (QT_DOC_MED_POR_ALUNO) apresenta um efeito altamente relevante e significante ($\beta = 2,64$), aumentando em aproximadamente 13,96 vezes a chance de a escola atingir o percentil 80 na média de Matemática.
+
+### Características dos alunos
+
+Já com relação às características dos alunos, observamos o seguinte: efeito positivo na chance de alto desempenho para a frequência de alunas matriculadas (FREQ_MAT_BAS_FEM, $\beta = 3,91$; $\text{OR} = 49,86$) e um efeito fortemente negativo para a frequência de alunos pretos (FREQ_MAT_BAS_PRETA, $\beta = -13,03$). O segundo efeito aponta para uma redução drástica na probabilidade da escola figurar no top 20% de desempenho, refletindo fatores estruturais consolidados de desigualdade socioeconômica e falta de oportunidades para essa população. Para uma interpretação adequada, deve-se considerar o contexto socioeconômico amplo e as disparidades raciais históricas que afetam o sistema educacional brasileiro.
+
+
+
+
+

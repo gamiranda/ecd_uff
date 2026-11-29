@@ -1,0 +1,465 @@
+---
+title: "Regressão Linear para a média das notas em Ciências da Natureza no Enem 2025"
+subtitle: "Aprendizado Supervisionado I"
+author: "Gabriel Miranda"
+format: pdf
+toc: true
+---
+
+\newpage
+
+# Treino dos modelos
+
+```{r message = FALSE, warning = FALSE}
+# install.packages("tidyverse")
+# install.packages("caret")
+# install.packages("glmnet")
+# install.packages("knitr")
+# install.packages("kableExtra")
+
+library(tidyverse)
+library(caret)
+library(glmnet)
+library(knitr)
+library(kableExtra)
+
+set.seed(2026)
+```
+
+```{r message = FALSE, include = FALSE, warning = FALSE}
+base_treino = read_csv2("Aprendizado Supervisionado I/base_treino_final.csv")
+base_teste  = read_csv2("Aprendizado Supervisionado I/base_teste_bruta.csv")
+```
+
+```{r echo=FALSE, warning = FALSE}
+base_treino_cn = base_treino |> select(
+  # preditora
+  MEDIA_NOTA_CN,
+
+  # explicativas
+  NO_REGIAO,
+  SG_UF_ESC,
+  TP_DEPENDENCIA_ADM_ESC, 
+  TP_LOCALIZACAO_ESC, 
+  IN_AGUA_REDE_PUBLICA,
+  IN_ENERGIA_REDE_PUBLICA,
+  IN_ENERGIA_RENOVAVEL,
+  IN_ESGOTO_REDE_PUBLICA,
+  IN_LIXO_SERVICO_COLETA,
+  IN_ALMOXARIFADO, 
+  IN_AREA_VERDE, 
+  IN_AUDITORIO, 
+  IN_BIBLIOTECA, 
+  IN_LABORATORIO_CIENCIAS, 
+  IN_LABORATORIO_INFORMATICA, 
+  IN_PATIO_COBERTO, 
+  IN_PATIO_DESCOBERTO, 
+  IN_PARQUE_INFANTIL,
+  IN_QUADRA_ESPORTES, 
+  QT_SALAS_UTILIZADAS_DENTRO,
+  QT_SALAS_UTILIZADAS_FORA,  
+  IN_INTERNET_ALUNOS, 
+  IN_BANDA_LARGA, 
+  QT_PROF_ADMINISTRATIVOS, 
+  QT_PROF_SERVICOS_GERAIS, 
+  QT_PROF_BIBLIOTECARIO, 
+  QT_PROF_PSICOLOGO, 
+  QT_MAT_INF, 
+  QT_MAT_FUND_AI,
+  QT_MAT_FUND_AF,
+  QT_MAT_MED_D, 
+  QT_MAT_MED_N, 
+  QT_TRANSP_PUBLICO,
+  EQUI_COMP_POR_ALUNO,
+  FREQ_MAT_BAS_FEM, 
+  FREQ_MAT_BAS_BRANCA, 
+  FREQ_MAT_BAS_PRETA, 
+  FREQ_MAT_BAS_PARDA, 
+  FREQ_MAT_BAS_AMARELA, 
+  FREQ_MAT_BAS_INDIGENA, 
+  MEDIA_ALUNOS_POR_TURMA_INF,
+  MEDIA_ALUNOS_POR_TURMA_FUND,
+  MEDIA_ALUNOS_POR_TURMA_MED_D,
+  MEDIA_ALUNOS_POR_TURMA_MED_N,
+  QT_DOC_INF_POR_ALUNO,
+  QT_DOC_FUND_POR_ALUNO,
+  QT_DOC_MED_POR_ALUNO,
+  FREQ_DOC_BAS_ESCO_EM,
+  FREQ_DOC_BAS_ESCO_SUP_GRAD_LICEN,
+  FREQ_DOC_BAS_ESCO_SUP_GRAD_SLICEN,
+  FREQ_DOC_BAS_ESCO_SUP_POS_ESPEC,
+  FREQ_DOC_BAS_ESCO_SUP_POS_MESTRA,
+  FREQ_DOC_BAS_ESCO_SUP_POS_DOUTO   
+)
+```
+
+
+## Modelo Completo
+
+```{r warning = FALSE}
+modelo_completo_cn = lm(MEDIA_NOTA_CN ~ . , data = base_treino_cn)
+summary(modelo_completo_cn)
+```
+
+\newpage
+
+## Modelo Step
+
+```{r warning = FALSE}
+modelo_step_cn <- step(
+  modelo_completo_cn,
+  direction = "both",
+  trace = 0)
+
+summary(modelo_step_cn)
+```
+
+\newpage
+
+## Modelo Manual
+
+```{r warning = FALSE}
+modelo_manual_cn = lm(MEDIA_NOTA_CN ~ 
+    TP_DEPENDENCIA_ADM_ESC
+    #+ SG_UF_ESC 
+    + TP_LOCALIZACAO_ESC
+    + IN_AUDITORIO
+    + IN_LABORATORIO_CIENCIAS 
+    + QT_PROF_ADMINISTRATIVOS
+    + QT_PROF_SERVICOS_GERAIS
+    + QT_PROF_PSICOLOGO 
+    + FREQ_MAT_BAS_FEM
+    + FREQ_MAT_BAS_PRETA
+    + MEDIA_ALUNOS_POR_TURMA_MED_D
+    + QT_DOC_MED_POR_ALUNO, 
+    data = base_treino_cn)
+
+summary(modelo_manual_cn)
+```
+
+\newpage
+
+## Modelo LASSO
+
+```{r warning = FALSE}
+x <- model.matrix(MEDIA_NOTA_CN ~ ., base_treino_cn)[, -1]
+y <- base_treino_cn$MEDIA_NOTA_CN 
+
+modelo_lasso_cn <- cv.glmnet(
+  x,
+  y,
+  alpha = 1
+)
+
+coef(modelo_lasso_cn, s = "lambda.min")
+```
+
+\newpage
+
+# Previsões
+
+## Base de treino
+```{r warning = FALSE}
+pred_treino_modelo_completo_cn  = predict(
+  modelo_completo_cn, 
+  newdata = base_treino_cn)
+
+pred_treino_modelo_step_cn  = predict(
+  modelo_step_cn, 
+  newdata = base_treino_cn)
+
+pred_treino_modelo_manual_cn  = predict(
+  modelo_manual_cn, 
+  newdata = base_treino_cn)
+
+pred_treino_modelo_lasso_cn  = predict(
+  modelo_lasso_cn, 
+  newx = x,
+  s = "lambda.min")
+```
+
+## Base de Teste
+
+```{r echo=FALSE, warning = FALSE}
+base_teste_cn = base_teste |> select(
+  # preditora
+  MEDIA_NOTA_CN,
+
+  # explicativas
+  NO_REGIAO,
+  SG_UF_ESC,
+  TP_DEPENDENCIA_ADM_ESC, 
+  TP_LOCALIZACAO_ESC, 
+  IN_AGUA_REDE_PUBLICA,
+  IN_ENERGIA_REDE_PUBLICA,
+  IN_ENERGIA_RENOVAVEL,
+  IN_ESGOTO_REDE_PUBLICA,
+  IN_LIXO_SERVICO_COLETA,
+  IN_ALMOXARIFADO, 
+  IN_AREA_VERDE, 
+  IN_AUDITORIO, 
+  IN_BIBLIOTECA, 
+  IN_LABORATORIO_CIENCIAS, 
+  IN_LABORATORIO_INFORMATICA, 
+  IN_PATIO_COBERTO, 
+  IN_PATIO_DESCOBERTO, 
+  IN_PARQUE_INFANTIL,
+  IN_QUADRA_ESPORTES, 
+  QT_SALAS_UTILIZADAS_DENTRO,
+  QT_SALAS_UTILIZADAS_FORA,  
+  IN_INTERNET_ALUNOS, 
+  IN_BANDA_LARGA, 
+  QT_PROF_ADMINISTRATIVOS, 
+  QT_PROF_SERVICOS_GERAIS, 
+  QT_PROF_BIBLIOTECARIO, 
+  QT_PROF_PSICOLOGO, 
+  QT_MAT_INF, 
+  QT_MAT_FUND_AI,
+  QT_MAT_FUND_AF,
+  QT_MAT_MED_D, 
+  QT_MAT_MED_N, 
+  QT_TRANSP_PUBLICO,
+  EQUI_COMP_POR_ALUNO,
+  FREQ_MAT_BAS_FEM, 
+  FREQ_MAT_BAS_BRANCA, 
+  FREQ_MAT_BAS_PRETA, 
+  FREQ_MAT_BAS_PARDA, 
+  FREQ_MAT_BAS_AMARELA, 
+  FREQ_MAT_BAS_INDIGENA, 
+  MEDIA_ALUNOS_POR_TURMA_INF,
+  MEDIA_ALUNOS_POR_TURMA_FUND,
+  MEDIA_ALUNOS_POR_TURMA_MED_D,
+  MEDIA_ALUNOS_POR_TURMA_MED_N,
+  QT_DOC_INF_POR_ALUNO,
+  QT_DOC_FUND_POR_ALUNO,
+  QT_DOC_MED_POR_ALUNO,
+  FREQ_DOC_BAS_ESCO_EM,
+  FREQ_DOC_BAS_ESCO_SUP_GRAD_LICEN,
+  FREQ_DOC_BAS_ESCO_SUP_GRAD_SLICEN,
+  FREQ_DOC_BAS_ESCO_SUP_POS_ESPEC,
+  FREQ_DOC_BAS_ESCO_SUP_POS_MESTRA,
+  FREQ_DOC_BAS_ESCO_SUP_POS_DOUTO   
+) |>
+  na.omit()
+    
+```
+
+```{r warning = FALSE}
+pred_teste_modelo_completo_cn  = predict(
+  modelo_completo_cn, 
+  newdata = base_teste_cn)
+
+pred_teste_modelo_step_cn  = predict(
+  modelo_step_cn, 
+  newdata = base_teste_cn)
+
+pred_teste_modelo_manual_cn  = predict(
+  modelo_manual_cn, 
+  newdata = base_teste_cn)
+
+x_teste <- model.matrix(MEDIA_NOTA_CN ~ ., base_teste_cn)[, -1]
+y_teste <- base_teste_cn$MEDIA_NOTA_CN
+
+pred_teste_modelo_lasso_cn  = predict(
+  modelo_lasso_cn, 
+  newx = x_teste,
+  s = "lambda.min")
+```
+
+
+# Medidas de Qualidade
+
+
+```{r echo=FALSE, warning = FALSE}
+MSE = function(real,pred){
+  erro2 = (real - pred)^2
+  return(mean(erro2))
+}
+
+RMSE = function(real,pred){
+  erro2 = (real - pred)^2
+  MSE = mean(erro2)
+  return(sqrt(MSE))
+}
+
+MAE = function(real,pred){
+  erro_abs = abs(real - pred)
+  return(mean(erro_abs))
+}
+
+R2 = function(real,pred,trivial){
+  erro_pred2 = (real - pred)^2
+  erro_triv2 = (real - trivial)^2
+  SSE = sum(erro_pred2)
+  SST = sum(erro_triv2)
+  return(1 - SSE/SST)
+}
+```
+
+
+```{r echo=FALSE, warning = FALSE}
+RMSE_treino_modelo_completo_cn = RMSE(
+  real = y,
+  pred = pred_treino_modelo_completo_cn)
+
+RMSE_treino_modelo_step_cn = RMSE(
+  real = y,
+  pred = pred_treino_modelo_step_cn)
+
+RMSE_treino_modelo_manual_cn = RMSE(
+  real = y,
+  pred = pred_treino_modelo_manual_cn)
+
+RMSE_treino_modelo_lasso_cn = RMSE(
+  real = y,
+  pred = pred_treino_modelo_lasso_cn)
+```
+
+
+```{r echo=FALSE, warning = FALSE}
+RMSE_teste_modelo_completo_cn = RMSE(
+  real = y_teste,
+  pred = pred_teste_modelo_completo_cn)
+
+RMSE_teste_modelo_step_cn = RMSE(
+  real = y_teste,
+  pred = pred_teste_modelo_step_cn)
+
+RMSE_teste_modelo_manual_cn = RMSE(
+  real = y_teste,
+  pred = pred_teste_modelo_manual_cn)
+
+RMSE_teste_modelo_lasso_cn = RMSE(
+  real = y_teste, 
+  pred = pred_teste_modelo_lasso_cn)
+```
+
+
+```{r echo=FALSE, warning = FALSE}
+# Data frame com os resultados das variáveis
+tabela_rmse <- data.frame(
+  Base = c("Treino", "Teste"),
+  Completo = c(RMSE_treino_modelo_completo_cn, RMSE_teste_modelo_completo_cn),
+  Stepwise = c(RMSE_treino_modelo_step_cn, RMSE_teste_modelo_step_cn),
+  Manual   = c(RMSE_treino_modelo_manual_cn, RMSE_teste_modelo_manual_cn),
+  LASSO    = c(RMSE_treino_modelo_lasso_cn, RMSE_teste_modelo_lasso_cn)
+)
+
+# Renderização da tabela formatada
+tabela_rmse %>%
+  kable(
+    digits = 3,
+    align = c("l", "c", "c", "c", "c"),
+    caption = "RMSE"
+  ) %>%
+  kable_styling(
+    bootstrap_options = "striped",
+    full_width = FALSE,
+    position = "center"
+  )
+```
+
+
+
+```{r echo=FALSE, warning = FALSE}
+R2_treino_modelo_completo_cn = R2(
+  real = y,
+  pred = pred_treino_modelo_completo_cn,
+  trivial=mean(y))
+
+R2_treino_modelo_step_cn = R2(
+  real = y,
+  pred = pred_treino_modelo_step_cn,
+  trivial=mean(y))
+
+R2_treino_modelo_manual_cn = R2(
+  real = y,
+  pred = pred_treino_modelo_manual_cn,
+  trivial=mean(y))
+
+R2_treino_modelo_lasso_cn = R2(
+  real = y,
+  pred = pred_treino_modelo_lasso_cn,
+  trivial=mean(y))
+```
+
+
+```{r echo=FALSE, warning = FALSE}
+R2_teste_modelo_completo_cn = R2(
+  real = y_teste,
+  pred = pred_teste_modelo_completo_cn,
+  trivial=mean(y))
+
+R2_teste_modelo_step_cn = R2(
+  real = y_teste,
+  pred = pred_teste_modelo_step_cn,
+  trivial=mean(y))
+
+R2_teste_modelo_manual_cn = R2(
+  real = y_teste,
+  pred = pred_teste_modelo_manual_cn,
+  trivial=mean(y))
+
+R2_teste_modelo_lasso_cn = R2(
+  real = y_teste, 
+  pred = pred_teste_modelo_lasso_cn,
+  trivial=mean(y))
+```
+
+```{r echo=FALSE, warning = FALSE}
+# Data frame com os resultados das variáveis
+tabela_R2 <- data.frame(
+  Base = c("Treino", "Teste"),
+  Completo = c(R2_treino_modelo_completo_cn, R2_teste_modelo_completo_cn),
+  Stepwise = c(R2_treino_modelo_step_cn, R2_teste_modelo_step_cn),
+  Manual   = c(R2_treino_modelo_manual_cn, R2_teste_modelo_manual_cn),
+  LASSO    = c(R2_treino_modelo_lasso_cn, R2_teste_modelo_lasso_cn)
+)
+
+# Renderização da tabela formatada
+tabela_R2 %>%
+  kable(
+    digits = 3,
+    align = c("l", "c", "c", "c", "c"),
+    caption = "R2"
+  ) %>%
+  kable_styling(
+    bootstrap_options = "striped",
+    full_width = FALSE,
+    position = "center"
+  )
+```
+
+\newpage
+
+# Interpretação do Modelo Manual
+
+
+```{r echo=FALSE, warning = FALSE}
+summary(modelo_manual_cn)
+```
+
+
+## Tipo
+
+A variável TP_DEPENDENCIA_ADM_ESC avalia o tipo de escola e mostra escolas privadas apresentam nota média em ciências da natureza `r round(as.numeric(modelo_manual_cn$coefficients['TP_DEPENDENCIA_ADM_ESCPrivada']), 2)` pontos maior do que escola estaduais, seguida por escolas federais (`r round(as.numeric(modelo_manual_cn$coefficients['TP_DEPENDENCIA_ADM_ESCFederal']), 2)` pontos) e municipal (`r round(as.numeric(modelo_manual_cn$coefficients['TP_DEPENDENCIA_ADM_ESCMunicipal']), 2)` pontos).
+
+## Localização
+
+Já a variável TP_LOCALIZACAO_ESCUrbana mostra que escolas no ambiente urbano apresentam nota, em média, 123 pontos superior do que escolas em ambientes rurais.
+
+## Estrutura
+
+Também podemos observar efeitos positivos na nota pela fato da escola possuir auditório (`r round(as.numeric(modelo_manual_cn$coefficients['IN_AUDITORIOSim']), 2)`) e laboratório de ciências (`r round(as.numeric(modelo_manual_cn$coefficients['IN_LABORATORIO_CIENCIASSim']), 2)`). A existencia desses equipamentos aumenta, em média, a nota dos alunos. Além disso, a quantidade média de alunos por turma de ensino médio apresenta efeito positivo na nota em Ciências da Natureza, em cerca de `r round(as.numeric(modelo_manual_cn$coefficients['MEDIA_ALUNOS_POR_TURMA_MED_D']), 2)`
+
+## Corpo técnico
+
+O modelo mostra que a quantidade de servidores administrativos e de serviços gerais é significativo, mas sua influência na nota, em média, é baixa. Podemos ver que a variável QT_PROF_ADMINISTRATIVOS e QT_PROF_SERVICOS_GERAIS influenciam em `r round(as.numeric(modelo_manual_cn$coefficients['QT_PROF_ADMINISTRATIVOS']), 2)` e `r round(as.numeric(modelo_manual_cn$coefficients['QT_PROF_SERVICOS_GERAIS']), 2)` pontos. Já a quantidade de psicólogos (QT_PROF_PSICOLOGO) apresenta uma influência, em média de `r round(as.numeric(modelo_manual_cn$coefficients['QT_PROF_PSICOLOGO']), 2)` pontos. Por fim, a quantidade de professores doutores média por aluno (QT_DOC_MED_POR_ALUNO) apresenta um efeito importante, em média, na nota dos alunos em Ciências da Natureza, de `r round(as.numeric(modelo_manual_cn$coefficients['QT_DOC_MED_POR_ALUNO']), 2)` pontos.
+
+## Característica dos alunos
+
+Já com relação as variáveis FREQ_MAT_BAS_FEM e FREQ_MAT_BAS_PRETA observamos o seguinte: efeito positivo na nota para a frequência de alunas matriculadas (`r round(as.numeric(modelo_manual_cn$coefficients['FREQ_MAT_BAS_FEM']), 2)`) e efeito negativo para a frequência de alunos pretos (`r round(as.numeric(modelo_manual_cn$coefficients['FREQ_MAT_BAS_PRETA']), 2)`). O segundo efeito aponta, certamente, para fatores já conhecidos sobre desigualdade e falta da oportunidades para essa população. Para uma melhor interpretação deve-se considerar outros fatores que circundam a questão das desigualdades raciais no Brasil.
+
+# Conclusão
+
+Um modelo reduzido, com apenas 13 parâmetros, foi capaz de retornar betas significativos para que pudessemos interpretá-los e entendermos caracteristicas das escolas que explicam a nota média em Ciências da Natureza no Enem 2025. No entanto, ao observarmos o RMSE e o R2 desse modelos veremos que ele possui uma das piores performances preditivas. Aqui fica evidenciado um dilema classica que "diferencia" os modelos estatísticos e os modelos de _machine learning_: quanto o primeiro tem seu foco em inferência, o segunda foca em poder preditivo. Então, por exemplo, os betas serem significativos é extremamente importante para um modelo estatística justamente para que possamos interpretá-lo. Já, para os modelos de _machine learning_ e seguindo nesse exemplo, os betas significativos não são tão importantes quanto olhar para as métricas de validação. Um modelo onde nenhum beta é significativo e possui excelentes métricas de validação é preferível em relação a um modelo todo significativo, mas com piores métricas, quando o foco é predição. 

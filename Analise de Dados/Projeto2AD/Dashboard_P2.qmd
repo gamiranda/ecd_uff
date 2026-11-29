@@ -1,0 +1,569 @@
+---
+title: "Informaçoes sobre partos no Brasil - 2014 x 2024"
+author: "Gabriel Miranda"
+format:
+  dashboard:
+     theme: 
+      - simplex
+      - custom.scss
+     orientation: columns
+     expandable: True
+     scrolling: False
+     nav-buttons:
+      - icon: instagram
+        href: https://instagram.com
+      - icon: envelope
+        href: mailto:gamiranda@id.uff.br
+      - icon: github
+        href: https://github.com/gamiranda
+server: shiny
+---
+
+
+```{r}
+#| context: setup
+
+# install.packages("arrow")
+# install.packages("geobr")
+# install.packages("ggiraph")
+
+
+library(ggplot2)
+library(scales)
+library(dplyr)
+library(shiny)
+library(arrow)
+library(lubridate)
+library(geobr)
+library(ggiraph)
+library(sf)
+library(DT)
+
+options(scipen = 9999)
+
+# 
+# df2014 <- read_parquet(paste0(getwd(),"/data/sinasc_2014.parquet"),
+#                        col_select = c(LOWBIRTHWEIGHT, DTNASC_padded, UF, REGIAO, RACACOR_MAE, PESO, PARTO, 
+#                                      IND_CESAREA, IDADEPAI, IDADEMAE, CONSULTAS, ESCOLARIDADE_MAE, 
+#                                      ESTCIVMAE, IND_MAE_ADOLESCENTE, IND_MAE_35MAIS, SEXO, LOCNASC))
+# df2024 <- read_parquet(paste0(getwd(),"/data/sinasc_2024.parquet"),
+#                        col_select = c(LOWBIRTHWEIGHT, DTNASC_padded, UF, REGIAO, RACACOR_MAE, PESO, PARTO, 
+#                                      IND_CESAREA, IDADEPAI, IDADEMAE, CONSULTAS, ESCOLARIDADE_MAE, 
+#                                      ESTCIVMAE, IND_MAE_ADOLESCENTE, IND_MAE_35MAIS, SEXO, LOCNASC))
+# 
+# df = bind_rows(df2014, df2024)
+# 
+# df = df %>%
+#   mutate(
+#     INDICADORA = 1:nrow(df),
+#     YEAR = year(DTNASC_padded)
+#   )
+# 
+# rm(df2014, df2024)
+# 
+# 
+# df_state_map = geobr::read_state(
+#   2014,
+#   code_state = "all",
+#   verbose = FALSE
+# )
+# 
+# df_region_map = geobr::read_region(
+#   2014
+# )
+#  
+# df_brazil_aux = df %>%
+#   mutate(GERAL = "Brasil") %>%
+#   group_by(GERAL, YEAR) %>%
+#   summarise(
+#     N_partos            = n(),
+#     Mean_lbw            = round(100*sum(LOWBIRTHWEIGHT == 1, na.rm = TRUE)/N_partos, 2),
+#     Mean_maeadolescente = round(100*sum(IND_MAE_ADOLESCENTE, na.rm = TRUE)/N_partos, 2),
+#     Mean_mae35mais      = round(100*sum(IND_MAE_35MAIS, na.rm = TRUE)/N_partos, 2),
+#     Mean_cesarea        = round(100*sum(IND_CESAREA, na.rm = TRUE)/N_partos, 2),
+#     Media_Peso          = mean(PESO, na.rm=TRUE),
+#     Media_idademae      = mean(IDADEMAE, na.rm=TRUE),
+#     Media_idadepai      = mean(IDADEPAI, na.rm=TRUE),
+#     .groups = "drop"
+#   )
+# 
+# df_state_aux = df %>%
+#   group_by(UF, YEAR) %>%
+#   summarise(
+#     N_partos            = n(),
+#     Mean_lbw            = round(100*sum(LOWBIRTHWEIGHT == 1, na.rm = TRUE)/N_partos, 2),
+#     Mean_maeadolescente = round(100*sum(IND_MAE_ADOLESCENTE, na.rm = TRUE)/N_partos, 2),
+#     Mean_mae35mais      = round(100*sum(IND_MAE_35MAIS, na.rm = TRUE)/N_partos, 2),
+#     Mean_cesarea        = round(100*sum(IND_CESAREA, na.rm = TRUE)/N_partos, 2),
+#     Media_Peso          = mean(PESO, na.rm=TRUE),
+#     Media_idademae      = mean(IDADEMAE, na.rm=TRUE),
+#     Media_idadepai      = mean(IDADEPAI, na.rm=TRUE),
+#     .groups = "drop"
+#   )
+# 
+# df_region_aux = df %>%
+#   group_by(REGIAO, YEAR) %>%
+#   summarise(
+#     N_partos            = n(),
+#     Mean_lbw            = round(100*sum(LOWBIRTHWEIGHT == 1, na.rm = TRUE)/N_partos, 2),
+#     Mean_maeadolescente = round(100*sum(IND_MAE_ADOLESCENTE, na.rm = TRUE)/N_partos, 2),
+#     Mean_mae35mais      = round(100*sum(IND_MAE_35MAIS, na.rm = TRUE)/N_partos, 2),
+#     Mean_cesarea        = round(100*sum(IND_CESAREA, na.rm = TRUE)/N_partos, 2),
+#     Media_Peso          = mean(PESO, na.rm=TRUE),
+#     Media_idademae      = mean(IDADEMAE, na.rm=TRUE),
+#     Media_idadepai      = mean(IDADEPAI, na.rm=TRUE),
+#     .groups = "drop"
+#   )
+# 
+# rm(df)
+#     
+# df_mapUF_indicadores = df_state_map %>%
+#   select(geometry, abbrev_state, name_region) %>%
+#   left_join(df_state_aux %>% 
+#               rename("abbrev_state" = "UF"), 
+#             by = "abbrev_state") %>%
+#   rename(
+#      "UF"                     = "abbrev_state"
+#     ,"Total de partos"        = "N_partos"
+#     ,"% BPN"                  = "Mean_lbw"            
+#     ,"% Mãe Adolescente"      = "Mean_maeadolescente"
+#     ,"% Mãe +35"              = "Mean_mae35mais"      
+#     ,"% Cesarea"              = "Mean_cesarea"        
+#     ,"Média de Peso "         = "Media_Peso"         
+#     ,"Média de Idade da Mãe " = "Media_idademae"      
+#     ,"Média de Idade do Pai " = "Media_idadepai" 
+#   )
+# 
+# rm(df_state_map, df_state_aux)
+# 
+# df_mapREGION_indicadores = df_region_map %>%
+#   select(geometry, name_region) %>%
+#   left_join(df_region_aux %>% 
+#               rename("name_region" = "REGIAO"), 
+#             by = "name_region") %>%
+#   rename(
+#      "Região"                 = "name_region"
+#     ,"Total de partos"        = "N_partos"
+#     ,"% BPN"                  = "Mean_lbw"            
+#     ,"% Mãe Adolescente"      = "Mean_maeadolescente"
+#     ,"% Mãe +35"              = "Mean_mae35mais"      
+#     ,"% Cesarea"              = "Mean_cesarea"        
+#     ,"Média de Peso (g)"          = "Media_Peso"         
+#     ,"Média de Idade da Mãe"  = "Media_idademae"      
+#     ,"Média de Idade do Pai"  = "Media_idadepai" 
+#   )
+# 
+# rm(df_region_aux, df_region_map)
+# gc()
+
+df_mapUF_indicadores     = readRDS("data/mapUF_indicadores.rds")
+df_mapREGION_indicadores = readRDS("data/mapREGION_indicadores.rds")
+df_Brazil_indicadores    = readRDS("data/Brazil_indicadores.rds")
+
+vars_mapa <- c(
+  "Total de partos", "% BPN",
+  "% Mãe Adolescente", "% Mãe +35",
+  "% Cesarea", "Média de Peso (g)",
+  "Média de Idade da Mãe", "Média de Idade do Pai"
+)
+```
+
+
+# **ABA 1**
+
+## Coluna1 {.sidebar width="14%"}
+
+```{r}
+# input das barras
+radioButtons(
+  "nivel",
+  "Nível geográfico",
+  choices  = c("Região" = "REGIAO", "UF" = "UF"),
+  selected = "REGIAO",
+  inline   = TRUE
+)
+
+
+# input da cor do boxplot
+selectInput("variavel",
+            "Variavel do Mapa:",
+            choices = c(
+              "Total de partos","% BPN",
+              "% Mãe Adolescente","% Mãe +35",
+              "% Cesarea","Média de Peso (g)",
+              "Média de Idade da Mãe","Média de Idade do Pai"
+            ),
+            selected = "Total de partos")
+
+
+```
+
+## Coluna2 {width="43%"}
+
+### Linha1 {height="55%"}
+
+```{r}
+#| title: "Mapa 2014"
+girafeOutput("mapa_2014", height = "100%")
+```
+
+### Linha2 {height="45%"}
+
+```{r}
+#| title: "Tabela 2014"
+DTOutput("tabela_2014")
+```
+
+## Coluna3 {width="43%"}
+
+### Linha1 {height="55%"}
+
+```{r}
+#| title: "Mapa 2024"
+girafeOutput("mapa_2024", height = "100%")
+```
+
+### Linha2 {height="45%"}
+
+```{r}
+#| title: "Tabela 2024"
+DTOutput("tabela_2024")
+```
+
+
+```{r}
+#| context: server
+
+dados_nivel <- reactive({
+  if (input$nivel == "UF") df_mapUF_indicadores else df_mapREGION_indicadores
+})
+
+coluna_local <- reactive({
+  if (input$nivel == "UF") "UF" else "Região"
+})
+
+# Limites comuns de cor para 2014 e 2024
+limites <- reactive({
+  range(dados_nivel()[[input$variavel]], na.rm = TRUE)
+})
+
+cria_mapa <- function(ano) {
+  d <- dados_nivel() %>%
+    filter(YEAR == ano) %>%
+    mutate(
+      .valor = .data[[input$variavel]],
+      .local = .data[[coluna_local()]]
+    )
+
+  p <- ggplot(d) +
+    geom_sf_interactive(
+      aes(
+        fill    = .valor,
+        tooltip = paste0(.local, "\n", input$variavel, ": ", format(round(.valor, 2),
+                                                                    big.mark = ".", 
+                                                                    decimal.mark = ",")),
+        data_id = .local
+      ),
+      color = "black", linewidth = 0.2
+    ) +
+    scale_fill_distiller(
+      palette   = "Greys",
+      direction = 1,                 
+      limits    = limites(),         
+      name      = input$variavel,
+      labels = label_number(
+        big.mark = ".",      
+        decimal.mark = ",")
+    ) +
+    theme_void() +
+    theme(
+      legend.position = "bottom",
+      legend.key.width = unit(1.2, "cm"),
+      plot.margin = margin(0, 0, 0, 0)
+    )
+
+  girafe(
+    ggobj = p,
+    width_svg = 8.5,
+    height_svg = 3.9,
+    bg = "transparent",
+    options = list(
+      opts_sizing(rescale = TRUE, width = 1),
+      opts_toolbar(saveaspng = FALSE)
+    )
+  )
+}
+
+cria_tabela <- function(ano) {
+  coluna   <- coluna_local()
+  variavel <- trimws(input$variavel)
+
+  limpa <- function(x) {
+    if (inherits(x, "sf")) x <- st_drop_geometry(x)
+    rename_with(x, trimws)
+  }
+
+  d_nivel <- limpa(dados_nivel()) %>%
+    filter(YEAR == ano) %>%
+    select(all_of(c(coluna, variavel))) %>%
+    arrange(desc(.data[[variavel]]))
+
+  d_br <- limpa(df_Brazil_indicadores) %>%
+    filter(YEAR == ano) %>%
+    mutate(!!coluna := "Brasil") %>%
+    select(all_of(c(coluna, variavel)))
+
+  d <- bind_rows(d_br, d_nivel)
+
+  casas <- if (variavel == "Total de partos") 0 else 2
+
+  datatable(
+    d,
+    rownames = FALSE,
+    class = "compact stripe",
+    options = list(
+      paging = FALSE,
+      scrollY = "230px",
+      scrollCollapse = TRUE,
+      dom = "t"
+    )
+  ) %>%
+    formatRound(columns = variavel, digits = casas, mark = ".", dec.mark = ",") %>%
+    formatStyle(
+      coluna,
+      target          = "row",
+      fontWeight      = styleEqual("Brasil", "bold"),
+      backgroundColor = styleEqual("Brasil", "#e6e6e6")
+    )
+}
+
+output$mapa_2014 <- renderGirafe(cria_mapa(2014))
+output$mapa_2024 <- renderGirafe(cria_mapa(2024))
+
+output$tabela_2014 <- renderDT(cria_tabela(2014))
+output$tabela_2024 <- renderDT(cria_tabela(2024))
+```
+
+
+# **ABA 2**
+
+## Coluna1_aba2 {.sidebar width="13%"}
+
+```{r}
+selectInput("variavel_rank",
+            "Variável do ranking:",
+            choices  = vars_mapa,
+            selected = "Total de partos")
+
+radioButtons(
+  "ordem_rank",
+  "Ordenar por:",
+  choices  = c(
+    "2024"           = "v2024",
+    "2014"           = "v2014",
+    "Variação (abs.)" = "delta_abs",
+    "Variação (%)"    = "delta_pct"
+  ),
+  selected = "v2024"
+)
+```
+
+## Coluna2_aba2 {width="83%"}
+
+```{r}
+#| title: "Ranking dos estados - 2014 x 2024"
+girafeOutput("ranking_uf", height = "100%")
+```
+
+```{r}
+#| context: server
+
+cria_ranking <- function() {
+  variavel <- trimws(input$variavel_rank)
+
+  d <- df_mapUF_indicadores %>%
+    st_drop_geometry() %>%
+    rename_with(trimws) %>%
+    select(UF, YEAR, valor = all_of(variavel))
+
+  w <- inner_join(
+    d %>% filter(YEAR == 2014) %>% select(UF, v2014 = valor),
+    d %>% filter(YEAR == 2024) %>% select(UF, v2024 = valor),
+    by = "UF"
+  ) %>%
+    mutate(
+      delta     = v2024 - v2014,
+      delta_pct = 100 * delta / abs(v2014),
+      delta_abs = abs(delta)
+    )
+
+  chave <- if (input$ordem_rank == "delta_pct") abs(w$delta_pct) else w[[input$ordem_rank]]
+  w$UF  <- reorder(w$UF, chave)
+
+  long <- bind_rows(
+    w %>% transmute(UF, ano = "2014", valor = v2014),
+    w %>% transmute(UF, ano = "2024", valor = v2024)
+  )
+
+  acc <- if (variavel == "Total de partos") 1 else 0.01
+
+  fmt <- scales::label_number(
+    big.mark = ".", decimal.mark = ",", accuracy = acc
+  )
+  fmt_delta <- scales::label_number(
+    big.mark = ".", decimal.mark = ",", accuracy = acc, style_positive = "plus"
+  )
+  fmt_pct <- scales::label_number(
+    big.mark = ".", decimal.mark = ",", accuracy = 0.1,
+    suffix = "%", style_positive = "plus"
+  )
+
+  p <- ggplot() +
+    geom_segment_interactive(
+      data = w,
+      aes(
+        x = v2014, xend = v2024, y = UF, yend = UF,
+        tooltip = paste0(UF, "\nVariação: ", fmt_delta(delta),
+                         " (", fmt_pct(delta_pct), ")"),
+        data_id = UF
+      ),
+      color = "grey70", linewidth = 1
+    ) +
+    geom_point_interactive(
+      data = long,
+      aes(
+        x = valor, y = UF, color = ano,
+        tooltip = paste0(UF, " (", ano, "): ", fmt(valor)),
+        data_id = UF
+      ),
+      size = 3
+    ) +
+    scale_color_manual(
+      values = c("2014" = "#8FA3C7", "2024" = "#0B1F4D"),
+      name   = NULL
+    ) +
+    scale_x_continuous(labels = fmt) +
+    labs(x = variavel, y = NULL) +
+    theme_minimal(base_size = 10) +
+    theme(
+      legend.position    = "bottom",
+      panel.grid.minor   = element_blank(),
+      panel.grid.major.y = element_line(color = "grey92"),
+      axis.text.y        = element_text(size = 8),
+      plot.margin        = margin(0, 8, 0, 0)
+    )
+
+  girafe(
+    ggobj = p,
+    width_svg = 13.5,
+    height_svg = 5.8,
+    bg = "transparent",
+    options = list(
+      opts_sizing(rescale = TRUE, width = 1),
+      opts_toolbar(saveaspng = FALSE)
+    )
+  )
+}
+
+output$ranking_uf <- renderGirafe(cria_ranking())
+```
+
+
+# **ABA 3**
+
+## Coluna1_aba3 {.sidebar width="10%"}
+
+```{r}
+radioButtons(
+  "base_dl",
+  "Base de dados:",
+  choices  = c("UF" = "uf", "Região" = "regiao", "Brasil" = "brasil"),
+  selected = "uf"
+)
+
+radioButtons(
+  "formato_dl",
+  "Formato do arquivo:",
+  choices  = c("CSV" = "csv", "Parquet" = "parquet"),
+  selected = "csv"
+)
+```
+
+## Coluna2_aba3 {width="90%"}
+
+```{r}
+#| title: "Bases de dados"
+tagList(
+  downloadButton("dl_base", "Baixar base selecionada"),
+  br(), br(),
+  DTOutput("tabela_base")
+)
+```
+
+```{r}
+#| context: server
+
+prepara_download <- function(x) {
+  if (inherits(x, "sf")) x <- st_drop_geometry(x)
+  x <- as.data.frame(x)
+  names(x) <- trimws(names(x))
+  names(x) <- sub("^Média de Peso$", "Média de Peso (g)", names(x))
+  x
+}
+
+bases <- list(
+  uf     = list(df = df_mapUF_indicadores,     arquivo = "indicadores_uf"),
+  regiao = list(df = df_mapREGION_indicadores, arquivo = "indicadores_regiao"),
+  brasil = list(df = df_Brazil_indicadores,    arquivo = "indicadores_brasil")
+)
+
+base_sel <- reactive({
+  prepara_download(bases[[input$base_dl]]$df)
+})
+
+output$tabela_base <- renderDT({
+  d <- base_sel()
+
+  cols_dec <- setdiff(names(d)[vapply(d, is.numeric, logical(1))],
+                      c("YEAR", "Total de partos"))
+
+  dt <- datatable(
+    d,
+    rownames = FALSE,
+    class    = "compact stripe",
+    options  = list(
+      paging         = FALSE,
+      scrollX        = TRUE,
+      scrollY        = "400px",
+      scrollCollapse = TRUE,
+      dom            = "ft",
+      language       = list(
+        search            = "Filtro:",
+        searchPlaceholder = ""
+      )      
+    )
+  )
+
+  if ("Total de partos" %in% names(d)) {
+    dt <- formatRound(dt, "Total de partos", digits = 0, mark = ".", dec.mark = ",")
+  }
+  if (length(cols_dec) > 0) {
+    dt <- formatRound(dt, cols_dec, digits = 2, mark = ".", dec.mark = ",")
+  }
+  dt
+})
+
+output$dl_base <- downloadHandler(
+  filename = function() {
+    paste0(bases[[input$base_dl]]$arquivo, "_2014_2024.", input$formato_dl)
+  },
+  content = function(file) {
+    x <- base_sel()
+    if (input$formato_dl == "parquet") {
+      arrow::write_parquet(x, file)
+    } else {
+      write.csv2(x, file, row.names = FALSE, fileEncoding = "UTF-8")
+    }
+  }
+)
+```

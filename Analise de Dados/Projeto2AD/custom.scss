@@ -1,0 +1,49 @@
+/*-- scss:defaults --*/
+
+$navbar-bg: black !default;
+$navbar-fg: white !default;
+
+/*-- scss:rules --*/
+
+.navbar-container {
+  height: 75px;
+}
+
+.bslib-card .card-body p {
+  font-size: 0.9rem;
+  align-content: center;
+}
+
+.bslib-card .bslib-value-box .value-box-title {
+  font-size: 1.8rem;
+}
+
+.bslib-value-box .value-box-area {
+  padding-top: 0rem;
+  padding-bottom: 0rem;
+}
+
+/* Mapas: ocupam todo o card */
+#mapa_2023,
+#mapa_2024,
+.girafe,
+.girafe_container_std,
+.girafe_container_std svg {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+/* Remove o padding interno dos cards que contêm o mapa */
+.bslib-card:has(.girafe) .card-body {
+  padding: 0;
+}
+
+#tabela_2014, #tabela_2024 {
+  font-size: 20px;
+
+  table.dataTable th,
+  table.dataTable td {
+    font-size: 20px;
+    padding: 2px 6px;
+  }
+}

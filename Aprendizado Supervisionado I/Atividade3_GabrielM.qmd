@@ -1,0 +1,663 @@
+---
+title: "Regressão para dados de contagem - Enem 2025"
+subtitle: "Aprendizado Supervisionado I"
+author: "Gabriel Miranda"
+format:
+  pdf:
+    toc: false
+    number-sections: true
+    geometry:
+      - top=20mm
+      - bottom=20mm
+      - left=20mm
+      - right=20mm
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+\newpage
+
+# Análise Exploratória
+
+```{r message = FALSE, warning = FALSE}
+# install.packages("tidyverse")
+# install.packages("caret")
+# install.packages("glmnet")
+# install.packages("knitr")
+# install.packages("kableExtra")
+
+library(tidyverse)
+library(caret)
+library(glmnet)
+library(knitr)
+library(kableExtra)
+
+set.seed(2026)
+```
+
+```{r message = FALSE, include = FALSE, warning = FALSE}
+base_treino = read_csv2("Aprendizado Supervisionado I/base_treino_final.csv")
+base_teste  = read_csv2("Aprendizado Supervisionado I/base_teste_bruta.csv")
+```
+
+```{r}
+treino = base_treino |>
+  mutate(Y = NUM_INSCRITOS) |>
+  select(
+    Y,
+    NO_REGIAO,
+    TP_DEPENDENCIA_ADM_ESC,
+    TP_LOCALIZACAO_ESC,
+    IN_AUDITORIO,
+    IN_BIBLIOTECA,
+    IN_LABORATORIO_CIENCIAS,
+    IN_LABORATORIO_INFORMATICA,
+    IN_QUADRA_ESPORTES, 
+    IN_INTERNET_ALUNOS,
+    IN_BANDA_LARGA,
+    QT_PROF_ADMINISTRATIVOS,
+    QT_PROF_SERVICOS_GERAIS,
+    QT_PROF_PSICOLOGO,
+    QT_MAT_INF,
+    QT_MAT_FUND_AF,
+    QT_MAT_MED_D,
+    QT_MAT_MED_N,
+    EQUI_COMP_POR_ALUNO,
+    FREQ_MAT_BAS_FEM,
+    FREQ_MAT_BAS_BRANCA,
+    FREQ_MAT_BAS_PRETA,
+    FREQ_MAT_BAS_PARDA,
+    FREQ_MAT_BAS_AMARELA,
+    FREQ_MAT_BAS_INDIGENA,
+    QT_DOC_MED_POR_ALUNO,
+    FREQ_DOC_BAS_ESCO_EM,
+    FREQ_DOC_BAS_ESCO_SUP_GRAD_LICEN,
+    FREQ_DOC_BAS_ESCO_SUP_GRAD_SLICEN,
+    FREQ_DOC_BAS_ESCO_SUP_POS_ESPEC,
+    FREQ_DOC_BAS_ESCO_SUP_POS_MESTRA,
+    FREQ_DOC_BAS_ESCO_SUP_POS_DOUTO  
+  )
+
+teste = base_teste %>%
+  mutate(Y = NUM_INSCRITOS) %>%
+  select(colnames(treino)) %>%
+  na.omit()
+
+```
+
+A partir das variáveis `r setdiff(colnames(treino), "Y")`, o objetivo é desenvolver um modelo capaz de prever a quantidade de inscritos no Enem de uma escola.
+
+
+```{r}
+var = c("QT_MAT_INF", "QT_MAT_FUND_AF", "QT_MAT_MED_D", "QT_MAT_MED_N") 
+for(j in var){
+   
+  Xj = as.matrix(treino[,j])[,1]
+  plot(Xj,
+       treino$Y,
+       xlab=j,
+       main = "N. de presentes")
+}
+```
+
+Os gráficos acima mostram que há muitas escolas preenchidas com zero. Então, ao invés de utilizar as quantidades, vamos criar variáveis indicadoras (*dummy*) a partir delas.
+
+```{r}
+treino = treino |> 
+  mutate(
+    TEM_INF = as.character(ifelse(QT_MAT_INF>0,"sim","não")),
+    TEM_FUN_AF = as.character(ifelse(QT_MAT_FUND_AF>0,"sim","não")),
+    TEM_MED_N = as.character(ifelse(QT_MAT_MED_N>0,"sim","não")),
+    TEM_MED_D = as.character(ifelse(QT_MAT_MED_D>0,"sim","não")),
+    QT_MAT_MED = QT_MAT_MED_D + QT_MAT_MED_N) |> 
+  select(-c(QT_MAT_INF, QT_MAT_FUND_AF, QT_MAT_MED_D, QT_MAT_MED_N))
+```
+
+Além disso, a partir das variáveis QT_MAT_MED_D e QT_MAT_MED_N vamos criar a QT_MAT_MED (quantidade) e verificar sua relação com o desfecho do número de inscritos no Enem.
+
+```{r}
+var = c("QT_MAT_MED")
+for(j in var){
+   
+  par(mfrow = c(1, 2))
+  Xj = as.matrix(treino[,j])[,1]
+  plot(Xj,
+       treino$Y,
+       xlab=j,
+       main = "N. de presentes")
+  plot(Xj,
+       log(treino$Y),
+       xlab=j,
+       main = "Log do n. de presentes")
+}
+```
+
+O log(QT_MAT_MED) possui a relação esperada para um modelo de contagem com o desfecho, então a utilizaremos ao invés da QT_MAT_MED.
+
+
+```{r}
+treino = treino |> 
+    mutate(
+        LOG_QT_MAT_MED = log(QT_MAT_MED)
+        ) |> 
+    select(-c("QT_MAT_MED"))
+```
+
+
+```{r}
+treino = treino |> 
+  mutate(FREQ_MESMO_GENERO = abs(FREQ_MAT_BAS_FEM - 0.5)) |> 
+  select(-c(FREQ_MAT_BAS_FEM))
+
+var = c("FREQ_MESMO_GENERO",
+        "FREQ_MAT_BAS_BRANCA",
+        "FREQ_MAT_BAS_PRETA",
+        "FREQ_MAT_BAS_PARDA",
+        "FREQ_MAT_BAS_AMARELA",
+        "FREQ_MAT_BAS_INDIGENA")
+for(j in var){
+   
+  par(mfrow = c(1, 2))
+  Xj = as.matrix(treino[,j])[,1]
+  plot(Xj,
+       treino$Y,
+       xlab=j,
+       main = "N. de presentes")
+  plot(Xj,
+       log(treino$Y),
+       xlab=j,
+       main = "Log do n. de presentes")
+}
+```
+
+A partir dos gráficos acima, vamos utilizar no modelo as variáveis FREQ_MESMO_GENERO, FREQ_MAT_BAS_BRANCA, FREQ_MAT_BAS_PRETA, FREQ_MAT_BAS_AMARELA e FREQ_MAT_BAS_INDIGENA
+
+
+```{r}
+# Define as variáveis a percorrer; o laço aplica a mesma visualização a cada coluna.
+
+var = c("EQUI_COMP_POR_ALUNO", "QT_DOC_MED_POR_ALUNO", "FREQ_DOC_BAS_ESCO_EM", "FREQ_DOC_BAS_ESCO_SUP_GRAD_LICEN", "FREQ_DOC_BAS_ESCO_SUP_GRAD_SLICEN", "FREQ_DOC_BAS_ESCO_SUP_POS_ESPEC", "FREQ_DOC_BAS_ESCO_SUP_POS_MESTRA", "FREQ_DOC_BAS_ESCO_SUP_POS_DOUTO") 
+for(j in var){
+   
+  par(mfrow = c(1, 2))
+  Xj = as.matrix(treino[,j])[,1]
+  plot(Xj,
+       treino$Y,
+       xlab=j,
+       main = "N. de presentes")
+  plot(Xj,
+       log(treino$Y),
+       xlab=j,
+       main = "Log do n. de presentes")
+}
+```
+
+
+Opto por não remover do treino do modelo valores extremos. Apesar de serem *outliers*, também podem ocorrer na base de teste. Além disso, vou remover a variável FREQ_DOC_BAS_ESCO_SUP_POS_ESPEC.
+
+```{r}
+var = colnames(treino |> select(where(is.character) ))
+
+for(j in var){
+   
+  Xj = treino[,j]
+  boxplot(
+    Y ~ .,
+    xlab=j,
+    data = data.frame(Y = treino$Y, Xj = Xj))
+}
+```
+
+Mantenho todas as variáveis acima descritas nos BoxPlot.
+
+```{r}
+
+treino = base_treino |>
+  mutate(Y = NUM_INSCRITOS) |>
+  select(
+    Y,
+    NO_REGIAO,
+    TP_DEPENDENCIA_ADM_ESC,
+    TP_LOCALIZACAO_ESC,
+    IN_AUDITORIO,
+    IN_BIBLIOTECA,
+    IN_LABORATORIO_CIENCIAS,
+    IN_LABORATORIO_INFORMATICA,
+    IN_QUADRA_ESPORTES, 
+    IN_INTERNET_ALUNOS,
+    IN_BANDA_LARGA,
+    QT_PROF_ADMINISTRATIVOS,
+    QT_PROF_SERVICOS_GERAIS,
+    QT_PROF_PSICOLOGO,
+    QT_MAT_INF,
+    QT_MAT_FUND_AF,
+    QT_MAT_MED_D,
+    QT_MAT_MED_N,
+    EQUI_COMP_POR_ALUNO,
+    FREQ_MAT_BAS_FEM,
+    FREQ_MAT_BAS_BRANCA,
+    FREQ_MAT_BAS_PRETA,
+    FREQ_MAT_BAS_PARDA,
+    FREQ_MAT_BAS_AMARELA,
+    FREQ_MAT_BAS_INDIGENA,
+    QT_DOC_MED_POR_ALUNO,
+    FREQ_DOC_BAS_ESCO_EM,
+    FREQ_DOC_BAS_ESCO_SUP_GRAD_LICEN,
+    FREQ_DOC_BAS_ESCO_SUP_GRAD_SLICEN,
+    FREQ_DOC_BAS_ESCO_SUP_POS_ESPEC,
+    FREQ_DOC_BAS_ESCO_SUP_POS_MESTRA,
+    FREQ_DOC_BAS_ESCO_SUP_POS_DOUTO  
+  ) |>
+    mutate(
+        FREQ_MESMO_GENERO = abs(FREQ_MAT_BAS_FEM - 0.5),
+        QT_MAT_MED = QT_MAT_MED_D + QT_MAT_MED_N,
+        LOG_QT_MAT_MED = log(QT_MAT_MED),
+        TEM_INF = as.character(ifelse(QT_MAT_INF>0,"sim","não")),
+        TEM_FUN_AF = as.character(ifelse(QT_MAT_FUND_AF>0,"sim","não")),
+        TEM_MED_N = as.character(ifelse(QT_MAT_MED_N>0,"sim","não")),
+        TEM_MED_D = as.character(ifelse(QT_MAT_MED_D>0,"sim","não"))   
+    ) |> 
+  select(-c(QT_MAT_MED, QT_MAT_INF, QT_MAT_FUND_AF, QT_MAT_MED_D, QT_MAT_MED_N, FREQ_MAT_BAS_FEM,
+  FREQ_DOC_BAS_ESCO_SUP_POS_ESPEC, FREQ_MAT_BAS_PARDA))
+
+teste = base_teste  |>
+    mutate(
+        FREQ_MESMO_GENERO = abs(FREQ_MAT_BAS_FEM - 0.5),
+        QT_MAT_MED = QT_MAT_MED_D + QT_MAT_MED_N,
+        LOG_QT_MAT_MED = log(QT_MAT_MED),
+        TEM_INF = as.character(ifelse(QT_MAT_INF>0,"sim","não")),
+        TEM_FUN_AF = as.character(ifelse(QT_MAT_FUND_AF>0,"sim","não")),
+        TEM_MED_N = as.character(ifelse(QT_MAT_MED_N>0,"sim","não")),
+        TEM_MED_D = as.character(ifelse(QT_MAT_MED_D>0,"sim","não"))
+    )  |>
+  mutate(Y = NUM_INSCRITOS) |>
+  select(colnames(treino)) |>
+  na.omit()
+```
+
+\newpage
+
+## Modelo Completo
+
+```{r warning = FALSE}
+modelo_completo = glm(
+  Y ~ . ,
+  family = poisson(link = "log"),
+  data = treino 
+)
+summary(modelo_completo)
+```
+
+```{r}
+y = model.response(model.frame(modelo_completo))
+y_ = predict(
+  modelo_completo,
+  type = "response")
+y = model.response(model.frame(modelo_completo))
+X2 = 
+  sum((
+    (y - y_)^2)/y_)
+gl = df.residual(modelo_completo)
+X2/gl
+```
+
+Como `r X2/gl` é maior que 1, isso indica sobredispersão (variância é maior que a média).
+
+\newpage
+
+## Modelo Step
+
+```{r warning = FALSE}
+modelo_step <- step(
+  modelo_completo,
+  direction = "both",
+  trace = 0)
+
+summary(modelo_step)
+
+```
+
+\newpage
+
+## Modelo LASSO
+
+```{r warning = FALSE}
+x <- model.matrix(Y ~ ., treino)[, -1]
+y <- treino$Y 
+
+modelo_lasso <- cv.glmnet(
+  x,
+  y,
+  alpha = 1
+)
+
+coef(modelo_lasso, s = "lambda.min")
+```
+
+\newpage
+
+## Modelo Manual
+
+As 10 principais variáveis do modelo completo.
+
+```{r warning = FALSE}
+modelo_BN_manual = MASS::glm.nb(
+  Y ~ LOG_QT_MAT_MED + NO_REGIAO + TEM_MED_N + FREQ_MAT_BAS_BRANCA + IN_BIBLIOTECA + QT_DOC_MED_POR_ALUNO + TP_DEPENDENCIA_ADM_ESC + TEM_FUN_AF + QT_PROF_ADMINISTRATIVOS + EQUI_COMP_POR_ALUNO,
+  data = treino,
+  link = log)
+summary(modelo_BN_manual)
+
+```
+
+```{r}
+theta_ = modelo_BN_manual$theta
+alfa_ = 1 / theta_
+y_ = predict(
+  modelo_BN_manual,
+  type = "response")
+# Recupera a resposta das mesmas linhas utilizadas neste ajuste.
+y = model.response(model.frame(modelo_BN_manual))
+X2 = sum(((y - y_)^2)/(y_+alfa_*y_^2))
+gl = df.residual(modelo_BN_manual)
+X2/gl
+```
+
+
+```{r warning = FALSE}
+pred_treino_modelo_completo  = predict(
+  modelo_completo, 
+  newdata = treino,
+  type = "response")
+
+pred_treino_modelo_step  = predict(
+  modelo_step, 
+  newdata = treino,
+  type = "response")
+
+pred_treino_modelo_BN_manual  = predict(
+  modelo_BN_manual, 
+  newdata = treino,
+  type = "response")
+
+pred_treino_modelo_lasso  = predict(
+  modelo_lasso, 
+  newx = x,
+  s = "lambda.min",
+  type = "response")
+```
+
+
+
+```{r warning = FALSE}
+pred_teste_modelo_completo  = predict(
+  modelo_completo, 
+  newdata = teste,
+  type = "response")
+
+pred_teste_modelo_step  = predict(
+  modelo_step, 
+  newdata = teste,
+  type = "response")
+
+pred_teste_modelo_BN_manual  = predict(
+  modelo_BN_manual, 
+  newdata = teste,
+  type = "response")
+
+x_teste <- model.matrix(Y ~ ., teste)[, -1]
+y_teste <- teste$Y
+
+pred_teste_modelo_lasso  = predict(
+  modelo_lasso, 
+  newx = x_teste,
+  s = "lambda.min",
+  type = "response")
+```
+
+
+# Medidas de Qualidade
+
+```{r}
+y = treino$Y
+y_teste = teste$Y
+```
+
+```{r echo=FALSE, warning = FALSE}
+MSE = function(real,pred){
+  erro2 = (real - pred)^2
+  return(mean(erro2))
+}
+
+RMSE = function(real,pred){
+  erro2 = (real - pred)^2
+  MSE = mean(erro2)
+  return(sqrt(MSE))
+}
+
+MAE = function(real,pred){
+  erro_abs = abs(real - pred)
+  return(mean(erro_abs))
+}
+
+R2 = function(real,pred,trivial){
+  erro_pred2 = (real - pred)^2
+  erro_triv2 = (real - trivial)^2
+  SSE = sum(erro_pred2)
+  SST = sum(erro_triv2)
+  return(1 - SSE/SST)
+}
+```
+
+
+```{r echo=FALSE, warning = FALSE}
+RMSE_treino_modelo_completo = RMSE(
+  real = y,
+  pred = pred_treino_modelo_completo)
+
+RMSE_treino_modelo_step = RMSE(
+  real = y,
+  pred = pred_treino_modelo_step)
+
+RMSE_treino_modelo_BN_manual = RMSE(
+  real = y,
+  pred = pred_treino_modelo_BN_manual)
+
+RMSE_treino_modelo_lasso = RMSE(
+  real = y,
+  pred = pred_treino_modelo_lasso)
+```
+
+
+```{r echo=FALSE, warning = FALSE}
+RMSE_teste_modelo_completo = RMSE(
+  real = y_teste,
+  pred = pred_teste_modelo_completo)
+
+RMSE_teste_modelo_step = RMSE(
+  real = y_teste,
+  pred = pred_teste_modelo_step)
+
+RMSE_teste_modelo_BN_manual = RMSE(
+  real = y_teste,
+  pred = pred_teste_modelo_BN_manual)
+
+RMSE_teste_modelo_lasso = RMSE(
+  real = y_teste, 
+  pred = pred_teste_modelo_lasso)
+```
+
+
+```{r echo=FALSE, warning = FALSE}
+# Data frame com os resultados das variáveis
+tabela_rmse <- data.frame(
+  Base = c("Treino", "Teste"),
+  Completo = c(RMSE_treino_modelo_completo, RMSE_teste_modelo_completo),
+  Stepwise = c(RMSE_treino_modelo_step, RMSE_teste_modelo_step),
+  Manual   = c(RMSE_treino_modelo_BN_manual, RMSE_teste_modelo_BN_manual),
+  LASSO    = c(RMSE_treino_modelo_lasso, RMSE_teste_modelo_lasso)
+)
+
+# Renderização da tabela formatada
+tabela_rmse %>%
+  kable(
+    digits = 3,
+    align = c("l", "c", "c", "c", "c"),
+    caption = "RMSE"
+  ) %>%
+  kable_styling(
+    bootstrap_options = "striped",
+    full_width = FALSE,
+    position = "center"
+  )
+```
+
+
+```{r echo=FALSE, warning = FALSE}
+R2_treino_modelo_completo = R2(
+  real = y,
+  pred = pred_treino_modelo_completo,
+  trivial=mean(y))
+
+R2_treino_modelo_step = R2(
+  real = y,
+  pred = pred_treino_modelo_step,
+  trivial=mean(y))
+
+R2_treino_modelo_BN_manual = R2(
+  real = y,
+  pred = pred_treino_modelo_BN_manual,
+  trivial=mean(y))
+
+R2_treino_modelo_lasso = R2(
+  real = y,
+  pred = pred_treino_modelo_lasso,
+  trivial=mean(y))
+```
+
+
+```{r echo=FALSE, warning = FALSE}
+R2_teste_modelo_completo = R2(
+  real = y_teste,
+  pred = pred_teste_modelo_completo,
+  trivial=mean(y))
+
+R2_teste_modelo_step = R2(
+  real = y_teste,
+  pred = pred_teste_modelo_step,
+  trivial=mean(y))
+
+R2_teste_modelo_BN_manual = R2(
+  real = y_teste,
+  pred = pred_teste_modelo_BN_manual,
+  trivial=mean(y))
+
+R2_teste_modelo_lasso = R2(
+  real = y_teste, 
+  pred = pred_teste_modelo_lasso,
+  trivial=mean(y))
+```
+
+```{r echo=FALSE, warning = FALSE}
+# Data frame com os resultados das variáveis
+tabela_R2 <- data.frame(
+  Base = c("Treino", "Teste"),
+  Completo = c(R2_treino_modelo_completo, R2_teste_modelo_completo),
+  Stepwise = c(R2_treino_modelo_step, R2_teste_modelo_step),
+  Manual   = c(R2_treino_modelo_BN_manual, R2_teste_modelo_BN_manual),
+  LASSO    = c(R2_treino_modelo_lasso, R2_teste_modelo_lasso)
+)
+
+# Renderização da tabela formatada
+tabela_R2 %>%
+  kable(
+    digits = 3,
+    align = c("l", "c", "c", "c", "c"),
+    caption = "R2"
+  ) %>%
+  kable_styling(
+    bootstrap_options = "striped",
+    full_width = FALSE,
+    position = "center"
+  )
+```
+
+\newpage
+
+# Interpretação do Modelo Manual
+
+
+```{r echo=FALSE, warning = FALSE}
+summary(modelo_BN_manual)
+```
+
+\newpage
+
+```{r}
+
+coefs <- coef(modelo_BN_manual)
+se <- summary(modelo_BN_manual)$coefficients[, "Std. Error"]
+p_vals <- summary(modelo_BN_manual)$coefficients[, "Pr(>|z|)"]
+
+# Razão entre médias e Variação Percentual (%)
+rr <- exp(coefs)
+pct <- (rr - 1) * 100
+
+fmt_p <- function(p) {
+  ifelse(p < 0.001, "0.001", sprintf("%.3f", p))
+}
+```
+
+```{r}
+# Construção automática da tabela do relatório
+tabela_df <- tibble::tibble(
+  Variável = names(coefs),
+  `Coeficiente` = round(coefs, 4),
+  `Erro padrão` = round(se, 4),
+  `Razão entre médias` = round(rr, 4),
+  `Variação (%)` = sprintf("%+.2f%%", pct),
+  `p-valor` = sapply(p_vals, fmt_p)
+)
+
+kable(tabela_df, caption = "Estimativas do Modelo Binomial Negativo para Inscrições no Enem.")
+```
+
+
+1. Região Geográfica (Categoria de Referência: Centro-Oeste)
+
+- NO_REGIAONordeste ($\beta = 0{,}0803$, $p = 0{,}001$): Escolas da Região Nordeste apresentam uma média de inscritos no Enem 8,36% maior ($\text{RR} = 1{,}0836$) do que as escolas da Região Centro-Oeste, mantendo as demais variáveis constantes.
+- NO_REGIAONorte ($\beta = 0{,}0141$, $p = 0{,}198$): A diferença de +1,42% em relação ao Centro-Oeste não é estatisticamente significante ($p > 0{,}05$).
+- NO_REGIAOSudeste ($\beta = -0{,}1420$, $p = 0{,}001$): Escolas da Região Sudeste registram uma média de inscritos 13,24% menor ($\text{RR} = 0{,}8676$) em comparação com o Centro-Oeste.
+- NO_REGIAOSul ($\beta = -0{,}2830$, $p = 0{,}001$): A Região Sul apresenta a maior redução relativa, com média de inscritos 24,65% menor ($\text{RR} = 0{,}7535$) que o Centro-Oeste.
+
+2. Infraestrutura da escola
+
+- IN_BIBLIOTECASim ($\beta = 0{,}1005$, $p = 0{,}001$): Ter biblioteca na escola aumenta a média esperada de inscritos em 10,57% ($\text{RR} = 1{,}1057$) em relação às escolas sem biblioteca.
+- QT_DOC_MED_POR_ALUNO ($\beta = 0{,}8692$, $p = 0{,}001$): O valor de $+138{,}50\%$ ($\text{RR} = 2{,}3850$) representa o impacto teórico de um aumento de 1 unidade inteira na razão (ou seja, $+1$ docente por aluno, uma variação massiva). Para uma variação prática de $+0{,}01$ ($+1$ docente para cada $100$ alunos), o ganho real na média é de aproximadamente $+0{,}87\%$.
+- QT_PROF_ADMINISTRATIVOS ($\beta = 0{,}0012$, $p = 0{,}001$): Cada profissional administrativo adicional na escola está associado a um incremento de 0,12% ($\text{RR} = 1{,}0012$) no número de inscritos.
+- EQUI_COMP_POR_ALUNO ($\beta = 0{,}0640$, $p = 0{,}001$): O aumento de $+6{,}61\%$ ($\text{RR} = 1{,}0661$) refere-se à adição de $1$ computador por aluno ($+1$ na razão). Para um aumento de $+0{,}10$ ($+1$ computador a cada $10$ alunos), a variação na média é de $+0{,}64\%$.
+
+3. Modalidade e oferta de ensino
+
+- TEM_MED_Nsim ($\beta = -0{,}1049$, $p = 0{,}001$): A oferta de Ensino Médio Noturno reduz a média esperada de inscritos em 9,96% ($\text{RR} = 0{,}9004$) em comparação a escolas que não possuem turmas noturnas.
+- TEM_FUN_AFsim ($\beta = -0{,}0849$, $p = 0{,}001$): Escolas que também atendem aos Anos Finais do Ensino Fundamental apresentam uma média 8,14% menor ($\text{RR} = 0{,}9186$) de inscritos no Enem do que aquelas focadas apenas no Ensino Médio.
+
+4. Perfil demográfico e dependência administrativa
+
+- FREQ_MAT_BAS_BRANCA ($\beta = 0{,}2192$, $p = 0{,}001$): A taxa de $+24{,}51\%$ ($\text{RR} = 1{,}2451$) corresponde à mudança de $0\%$ para $100\%$ na proporção de alunos brancos (aumento de $1$ unidade inteira). Em termos práticos, um aumento de 10 pontos percentuais ($+0{,}10$) na proporção eleva a média esperada de inscritos em $+2{,}22\%$.
+- TP_DEPENDENCIA_ADM_ESCFederal ($\beta = 0{,}0674$, $p = 0{,}001$): Escolas federais têm média de inscritos 6,97% maior ($\text{RR} = 1{,}0697$) do que as escolas estaduais (categoria de referência).
+- TP_DEPENDENCIA_ADM_ESCMunicipal ($\beta = 0{,}1385$, $p = 0{,}001$): Escolas municipais registram uma média 14,86% maior ($\text{RR} = 1{,}1486$) que as estaduais.
+- TP_DEPENDENCIA_ADM_ESCPrivada ($\beta = 0{,}1010$, $p = 0{,}001$): Escolas privadas apresentam média de inscritos 10,62% superior ($\text{RR} = 1{,}1062$) em relação às estaduais.
+
+
+
+
+
+
+
+
+
+
+
+
