@@ -10,12 +10,10 @@ format:
      expandable: True
      scrolling: False
      nav-buttons:
-      - icon: instagram
-        href: https://instagram.com
       - icon: envelope
         href: mailto:gamiranda@id.uff.br
       - icon: github
-        href: https://github.com/gamiranda
+        href: https://github.com/gamiranda/ecd_uff/tree/main/Analise%20de%20Dados/Projeto2AD
 server: shiny
 ---
 
@@ -197,6 +195,15 @@ selectInput("variavel",
 
 
 ```
+
+::: {.card title="Fonte dos dados"  .mt-auto}
+
+**Fonte dos dados:**
+
+Os dados foram obtidos do [SINASC](https://dadosabertos.saude.gov.br/dataset/sistema-de-informacao-sobre-nascidos-vivos-sinasc) para os anos de 2014 e 2024.
+
+
+:::
 
 ## Coluna2 {width="43%"}
 
