@@ -1,0 +1,532 @@
+---
+title: "Random Forest x Modelos Estatísticos - Enem 2025"
+author: "Gabriel Miranda"
+subtitle: "Aprendizado Supervisionado I"
+format:
+  pdf:
+    toc: false
+    number-sections: true
+    geometry:
+      - top=20mm
+      - bottom=20mm
+      - left=20mm
+      - right=20mm
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r message = FALSE, warning = FALSE}
+# install.packages("tidyverse")
+# install.packages("caret")
+# install.packages("glmnet")
+# install.packages("knitr")
+# install.packages("kableExtra")
+
+library(tidyverse)
+library(caret)
+library(randomForest)
+library(Metrics)
+library(pROC)
+library(knitr)
+library(kableExtra)
+
+base_treino = read_csv2("base_treino_final.csv")
+base_teste  = read_csv2("base_teste_bruta.csv")
+
+
+p70_media_mat = quantile(base_treino |>
+                            filter(NUM_INSCRITOS >= 20) |>
+                            select(MEDIA_NOTA_MT) |>
+                            pull(), prob = 0.7)
+
+```
+
+
+```{r echo=FALSE, warning = FALSE}
+base_treino = base_treino |>
+  filter(NUM_INSCRITOS >= 20) |>
+  mutate(Y = ifelse(MEDIA_NOTA_MT >= p70_media_mat,1,0)) |> 
+  select(
+  # preditoras
+   MEDIA_NOTA_CN,
+  ,Y
+  ,NUM_INSCRITOS
+
+  # explicativas
+  ,TP_DEPENDENCIA_ADM_ESC
+  ,TP_LOCALIZACAO_ESC
+  ,IN_AUDITORIO
+  ,IN_LABORATORIO_CIENCIAS 
+  ,QT_PROF_ADMINISTRATIVOS
+  ,QT_PROF_SERVICOS_GERAIS
+  ,QT_PROF_PSICOLOGO 
+  ,FREQ_MAT_BAS_FEM
+  ,FREQ_MAT_BAS_PRETA
+  ,MEDIA_ALUNOS_POR_TURMA_MED_D
+  ,QT_DOC_MED_POR_ALUNO, 
+)
+  
+base_teste = base_teste |>
+  filter(NUM_INSCRITOS >= 20) |>
+  mutate(Y = ifelse(MEDIA_NOTA_MT >= p70_media_mat,1,0)) |> 
+  select(colnames(base_treino)) |>
+  na.omit()
+  
+```
+
+# Variáveis utilizadas:
+
+| Variável | Descrição |
+|:---|:---|
+| `MEDIA_NOTA_CN` | Média das notas dos alunos que fizeram a prova de Ciências da Natureza (CN) |
+| `NUM_INSCRITOS` | Número de alunos inscritos no ENEM |
+| `TP_DEPENDENCIA_ADM_ESC` | Dependência administrativa (1 - Federal; 2 - Estadual; 3 - Municipal; 4 - Privada) |
+| `TP_LOCALIZACAO_ESC` | Localização da escola (1 - Urbana; 2 - Rural) |
+| `IN_AUDITORIO` | Dependências físicas existentes e utilizadas na escola - Auditório (0 - Não; 1 - Sim) |
+| `IN_LABORATORIO_CIENCIAS` | Dependências físicas existentes e utilizadas na escola - Laboratório de ciências (0 - Não; 1 - Sim) |
+| `QT_PROF_ADMINISTRATIVOS` | Quantidade de profissionais que atuam na escola - Auxiliares de secretaria ou auxiliares administrativos, atendentes |
+| `QT_PROF_SERVICOS_GERAIS` | Total de profissionais que atuam na escola - Auxiliar de serviços gerais, porteiro(a), zelador(a), faxineiro(a), jardineiro(a) |
+| `QT_PROF_PSICOLOGO` | Quantidade de profissionais que atuam na escola - Psicólogo(a) escolar |
+| `FREQ_MAT_BAS_FEM` | Proporção das matrículas do ensino básico de alunos do gênero feminino |
+| `FREQ_MAT_BAS_PRETA` | Proporção das matrículas do ensino básico de alunos de cor/raça preta |
+| `MEDIA_ALUNOS_POR_TURMA_MED_D` | Média de matrículas por turma no Ensino Médio diurno |
+| `QT_DOC_MED_POR_ALUNO` | Quantidade de docentes por aluno no Ensino Médio |
+
+\newpage
+
+# Modelos de Regressão
+
+A variável alvo é a média das notas em Ciência da Natureza (MEDIA_NOTA_CN).
+
+## Estatístico
+
+```{r warning = FALSE}
+modelo_regressao_estatistico = lm(MEDIA_NOTA_CN ~ . , 
+                                  data = base_treino |> 
+                                    select(-c(Y, NUM_INSCRITOS)))
+summary(modelo_regressao_estatistico)
+```
+
+## Random Forest
+
+```{r cache = TRUE}
+set.seed(2026)
+modelo_regressao_rf <- 
+  randomForest(
+    x = base_treino |> select(-c(MEDIA_NOTA_CN, Y, NUM_INSCRITOS)), 
+    y = base_treino$MEDIA_NOTA_CN, 
+    ntree = 500,
+    nodesize = 5,
+    importance = TRUE)
+
+
+kable(tibble(
+  `Hiperparâmetro` = c(
+    "ntree",
+    "mtry",
+    "nodesize"
+  ),`Descrição` = c(
+    "Número de árvores na floresta",
+    "Número de variáveis sorteadas em cada divisão",
+    "Tamanho mínimo dos nós finais"
+  ), `Valor` = c(
+    modelo_regressao_rf$ntree,
+    modelo_regressao_rf$mtry,
+    modelo_regressao_rf$call$nodesize
+  )),align = "lll", caption = "Hiperparâmetros da Random Forest")
+
+```
+
+
+```{r}
+kable(modelo_regressao_rf$importance |> 
+        as.data.frame() |>
+        rownames_to_column() |>
+        rename("Variáveis" = "rowname") |>
+        arrange(desc(`%IncMSE`)) |>
+        select(-IncNodePurity),
+      caption = "Importância das variáveis para a RF - Regressão")
+```
+
+
+## Previsões e Métricas
+
+```{r warning = FALSE}
+pred_treino_regressao_estatistico  = predict(
+  modelo_regressao_estatistico, 
+  newdata = base_treino)
+
+pred_teste_regressao_estatistico  = predict(
+  modelo_regressao_estatistico, 
+  newdata = base_teste)
+
+pred_treino_regressao_rf  = predict(
+  modelo_regressao_rf, 
+  newdata = base_treino)
+
+pred_teste_regressao_rf  = predict(
+  modelo_regressao_rf, 
+  newdata = base_teste)
+
+```
+
+```{r}
+metricas_reg <- function(observado, esperado, base_name, modelo_name){
+  
+  RMSE = Metrics::rmse(actual = observado,
+                       predicted = esperado)
+  
+  MAE = Metrics::mae(actual = observado,
+                     predicted = esperado)
+  
+  MAPE = Metrics::mape(actual = observado,
+                       predicted = esperado)
+  
+  R2 = Metrics::rse(actual = observado,
+                    predicted = esperado)
+  
+  
+  
+  return(tibble(
+    Base   = base_name,
+    Modelo = modelo_name,
+    RMSE   = RMSE,
+    MAE    = MAE,
+    MAPE   = MAPE,
+    R2     = R2
+  ))
+  
+}
+```
+
+```{r}
+b1 = metricas_reg(observado   = base_treino$MEDIA_NOTA_CN,
+                  esperado    = pred_treino_regressao_estatistico,
+                  base_name   = "Treino",
+                  modelo_name = "Reg. Linear")
+b2 = metricas_reg(observado = base_teste$MEDIA_NOTA_CN,
+                  esperado  = pred_teste_regressao_estatistico,
+                  base_name   = "Teste",
+                  modelo_name = "Reg. Linear")
+
+
+b3 = metricas_reg(observado = base_treino$MEDIA_NOTA_CN,
+                  esperado  = pred_treino_regressao_rf,
+                  base_name   = "Treino",
+                  modelo_name = "Random Forest")
+b4 = metricas_reg(observado = base_teste$MEDIA_NOTA_CN,
+                  esperado  = pred_teste_regressao_rf,
+                  base_name   = "Teste",
+                  modelo_name = "Random Forest")
+```
+
+```{r}
+kable(bind_rows(b1, b2, b3, b4),
+      caption = "Métricas de validação para os modelos de regressão",
+      digits = 3)
+```
+
+
+\newpage
+
+# Modelos de Classificação
+
+A variável alvo é uma indicadora para a média da nota de matemática (MEDIA_NOTA_MT) daquela escola maior do que o percentil 70 das médias das notas de matemática da base de treino.
+
+## Estatístico
+
+```{r}
+modelo_classificacao_estatistico = glm(
+  Y ~ . ,
+  family = binomial(link = "logit"), 
+  data = base_treino |> select(-c(MEDIA_NOTA_CN, NUM_INSCRITOS)))
+
+summary(modelo_classificacao_estatistico)
+```
+
+## Random Forest
+
+```{r cache = TRUE}
+set.seed(2026)
+modelo_classificacao_rf <- 
+  randomForest(
+    x = base_treino |> select(-c(MEDIA_NOTA_CN, Y, NUM_INSCRITOS)), 
+    y = as.factor(base_treino$Y), 
+    ntree = 500,
+    nodesize = 5,
+    importance = TRUE)
+
+
+kable(tibble(
+  `Hiperparâmetro` = c(
+    "ntree",
+    "mtry",
+    "nodesize"
+  ),
+  `Descrição` = c(
+    "Número de árvores na floresta",
+    "Número de variáveis sorteadas em cada divisão",
+    "Tamanho mínimo dos nós finais"
+  ),
+  `Valor` = c(
+    modelo_regressao_rf$ntree,
+    modelo_regressao_rf$mtry,
+    modelo_regressao_rf$call$nodesize
+  )),
+  align = "lll",
+  caption = "Hiperparâmetros da Random Forest")
+```
+
+```{r}
+kable(modelo_classificacao_rf$importance |> 
+        as.data.frame() |>
+        rownames_to_column() |>
+        rename("Variáveis" = "rowname") |>
+        arrange(desc(`MeanDecreaseAccuracy`)) |>
+        select(`Variáveis`, MeanDecreaseAccuracy),
+      caption = "Importância das variáveis para a RF - Classificação")
+```
+
+
+## Previsões e Métricas
+
+```{r warning = FALSE}
+pred_treino_classificacao_estatistico  = predict(
+  modelo_classificacao_estatistico, 
+  newdata = base_treino,
+  type = "response")
+
+pred_teste_classificacao_estatistico  = predict(
+  modelo_classificacao_estatistico, 
+  newdata = base_teste,
+  type = "response")
+
+pred_treino_classificacao_rf  = predict(
+  modelo_classificacao_rf, 
+  newdata = base_treino,
+  type="prob")
+
+pred_teste_classificacao_rf  = predict(
+  modelo_classificacao_rf, 
+  newdata = base_teste,
+  type="prob")
+
+```
+
+### Cortes para a classificação
+
+```{r warning = FALSE}
+ROC = roc(response  = base_treino$Y,
+          predictor = pred_treino_classificacao_estatistico)
+
+corte_estatistico = coords(
+  ROC,
+  x = "best",
+  best.method = "youden",
+  ret = c("threshold"),
+  transpose = FALSE
+)
+
+ROC = 
+  roc(response  = base_treino$Y,
+      predictor = pred_treino_classificacao_rf[,"1"])
+
+corte_rf = coords(
+  ROC,
+  x = "best",
+  best.method = "closest.topleft",
+  ret = c("threshold"),
+  transpose = FALSE
+)
+
+```
+
+
+```{r}
+metricas_cla <- function(observado, esperado, corte, base_name, modelo_name){
+  
+  AUC = Metrics::auc(actual = observado,
+                     predicted = esperado)
+  
+  LogLoss = Metrics::logLoss(actual = observado,
+                             predicted = esperado)
+  
+  classificado = ifelse(esperado > corte, 1, 0)
+  
+  Acuracia = Metrics::accuracy(actual = observado,
+                               predicted = classificado)
+  
+  Recall = Metrics::recall(actual = observado,
+                           predicted = classificado)
+  
+  Precision = Metrics::precision(actual = observado,
+                              predicted = classificado)
+  
+  F1_Score = 2*Precision*Recall/(Precision + Recall)
+  
+  
+  return(tibble(
+    Base      = base_name,
+    Modelo    = modelo_name,
+    Corte     =  corte,
+    AUC       = AUC,
+    LogLoss   = LogLoss,
+    Acuracia  = Acuracia,
+    Recall    = Recall,
+    Precision = Precision,
+    F1_Score  = F1_Score
+    
+  ))
+  
+}
+```
+
+```{r}
+b1 = metricas_cla(observado   = base_treino$Y,
+                  esperado    = pred_treino_classificacao_estatistico,
+                  corte       = as.numeric(corte_estatistico),
+                  base_name   = "Treino",
+                  modelo_name = "Reg. Logística")
+b2 = metricas_cla(observado = base_teste$Y,
+                  esperado  = pred_teste_classificacao_estatistico,
+                  corte       = as.numeric(corte_estatistico),
+                  base_name   = "Teste",
+                  modelo_name = "Reg. Logística")
+
+
+b3 = metricas_cla(observado   = base_treino$Y,
+                  esperado    = pred_treino_classificacao_rf[,"1"],
+                  corte       = as.numeric(corte_rf),
+                  base_name   = "Treino",
+                  modelo_name = "Random Forest")
+b4 = metricas_cla(observado   = base_teste$Y,
+                  esperado    = pred_teste_classificacao_rf[,"1"],
+                  corte       = as.numeric(corte_rf),
+                  base_name   = "Teste",
+                  modelo_name = "Random Forest")
+```
+
+```{r}
+kable(bind_rows(b1, b2 , b3, b4),
+      caption = "Métricas de validação para os modelos de classificação",
+      digits = 3)
+```
+
+\newpage
+
+# Modelos de Contagem
+
+A variável alvo é o número de inscritos (NUM_INSCRITOS) no Enem 2025 daquela escola
+
+## Estatístico
+
+```{r warning = FALSE}
+modelo_contagem_estatistico = glm(
+  NUM_INSCRITOS ~ . ,
+  family = poisson(link = "log"),
+  data = base_treino |> select(-c(MEDIA_NOTA_CN, Y))
+)
+summary(modelo_contagem_estatistico)
+```
+
+## Random Forest
+
+```{r cache = TRUE}
+set.seed(2026)
+modelo_contagem_rf <- 
+  randomForest(
+    x = base_treino |> select(-c(MEDIA_NOTA_CN, Y, NUM_INSCRITOS)), 
+    y = base_treino$NUM_INSCRITOS, 
+    ntree = 500,
+    nodesize = 5,
+    importance = TRUE)
+
+kable(tibble(
+  `Hiperparâmetro` = c(
+    "ntree",
+    "mtry",
+    "nodesize"
+  ),
+  `Descrição` = c(
+    "Número de árvores na floresta",
+    "Número de variáveis sorteadas em cada divisão",
+    "Tamanho mínimo dos nós finais"
+  ),
+  `Valor` = c(
+    modelo_regressao_rf$ntree,
+    modelo_regressao_rf$mtry,
+    modelo_regressao_rf$call$nodesize
+  )),
+  align = "lll",
+  caption = "Hiperparâmetros da Random Forest")
+
+```
+
+```{r}
+kable(modelo_contagem_rf$importance |> 
+        as.data.frame() |>
+        rownames_to_column() |>
+        rename("Variáveis" = "rowname") |>
+        arrange(desc(`%IncMSE`)) |>
+        select(-IncNodePurity))
+```
+
+
+## Previsões e Métricas
+
+```{r warning = FALSE}
+pred_treino_contagem_estatistico  = predict(
+  modelo_classificacao_estatistico, 
+  newdata = base_treino)
+
+pred_teste_contagem_estatistico  = predict(
+  modelo_contagem_estatistico, 
+  newdata = base_teste)
+
+pred_treino_contagem_rf  = predict(
+  modelo_contagem_rf, 
+  newdata = base_treino)
+
+pred_teste_contagem_rf  = predict(
+  modelo_contagem_rf, 
+  newdata = base_teste)
+
+```
+
+```{r}
+b1 = metricas_reg(observado   = base_treino$NUM_INSCRITOS,
+                  esperado    = pred_treino_contagem_estatistico,
+                  base_name   = "Treino",
+                  modelo_name = "Reg. Poisson")
+b2 = metricas_reg(observado = base_teste$NUM_INSCRITOS,
+                  esperado  = pred_teste_contagem_estatistico,
+                  base_name   = "Teste",
+                  modelo_name = "Reg. Poisson")
+
+
+b3 = metricas_reg(observado = base_treino$NUM_INSCRITOS,
+                  esperado  = pred_treino_contagem_rf,
+                  base_name   = "Treino",
+                  modelo_name = "Random Forest")
+b4 = metricas_reg(observado = base_teste$NUM_INSCRITOS,
+                  esperado  = pred_teste_contagem_rf,
+                  base_name   = "Teste",
+                  modelo_name = "Random Forest")
+```
+
+```{r}
+kable(bind_rows(b1, b2, b3, b4),
+      caption = "Métricas de validação para os modelos de contagem",
+      digits = 3)
+```
+
+# Conclusão
+
+Como pôde ser visto nas tabelas 3, 6 e 9, a Random Forest apresentar maior capacidade preditiva do que os modelos estatísticos em todos os casos. Assim, sendo preferível no contexto de predição. 
+
+No entanto, um cuidado que deve ser tomado ao se utilizar a Random Forest é a sua propensão ao overfitting. Quando observamos a diferença nas métricas de treino e teste, os modelos estatísticos são mais consistentes, no sentido de que as métricas ficam mais similares entre as bases. Já na Random Forest observamos uma maior diferença nas métricas de treino e teste. A depender do tamanho dessa diferença podemos apontar que o modelo está em overfitting. Acredito que isso não aconteceu para os modelos desse relatório, mas é um cuidado que se deve ter nesse tipo de algoritmo.
+
+
+
