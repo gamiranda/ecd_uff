@@ -1,0 +1,551 @@
+---
+title: "XGBoost x Modelos Estatísticos - Enem 2025"
+author: "Gabriel Miranda"
+subtitle: "Aprendizado Supervisionado I"
+format:
+  pdf:
+    toc: false
+    number-sections: true
+    geometry:
+      - top=20mm
+      - bottom=20mm
+      - left=20mm
+      - right=20mm
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r message = FALSE, warning = FALSE}
+# install.packages("tidyverse")
+# install.packages("caret")
+# install.packages("glmnet")
+# install.packages("knitr")
+# install.packages("kableExtra")
+
+library(tidyverse)
+library(caret)
+library(xgboost)
+library(Metrics)
+library(pROC)
+library(knitr)
+library(kableExtra)
+
+# Aprendizado Supervisionado I/
+
+base_treino = read_csv2("base_treino_final.csv")
+base_teste  = read_csv2("base_teste_bruta.csv")
+
+
+p70_media_mat = quantile(base_treino |>
+                            filter(NUM_INSCRITOS >= 20) |>
+                            select(MEDIA_NOTA_MT) |>
+                            pull(), prob = 0.7)
+
+```
+
+
+```{r echo=FALSE, warning = FALSE}
+base_treino = base_treino |>
+  filter(NUM_INSCRITOS >= 20) |>
+  mutate(Y = ifelse(MEDIA_NOTA_MT >= p70_media_mat,1,0)) |> 
+  select(
+  # preditoras
+   MEDIA_NOTA_CN,
+  ,Y
+  ,NUM_INSCRITOS
+
+  # explicativas
+  ,TP_DEPENDENCIA_ADM_ESC
+  ,TP_LOCALIZACAO_ESC
+  ,IN_AUDITORIO
+  ,IN_LABORATORIO_CIENCIAS 
+  ,QT_PROF_ADMINISTRATIVOS
+  ,QT_PROF_SERVICOS_GERAIS
+  ,QT_PROF_PSICOLOGO 
+  ,FREQ_MAT_BAS_FEM
+  ,FREQ_MAT_BAS_PRETA
+  ,MEDIA_ALUNOS_POR_TURMA_MED_D
+  ,QT_DOC_MED_POR_ALUNO, 
+) |>
+  mutate(across(c(TP_DEPENDENCIA_ADM_ESC, TP_LOCALIZACAO_ESC), factor))
+  
+base_teste = base_teste |>
+  filter(NUM_INSCRITOS >= 20) |>
+  mutate(Y = ifelse(MEDIA_NOTA_MT >= p70_media_mat,1,0)) |> 
+  select(colnames(base_treino)) |>
+  mutate(across(c(TP_DEPENDENCIA_ADM_ESC, TP_LOCALIZACAO_ESC), factor)) |>
+  na.omit()
+  
+```
+
+# Variáveis utilizadas:
+
+| Variável | Descrição |
+|:---|:---|
+| `MEDIA_NOTA_CN` | Média das notas dos alunos que fizeram a prova de Ciências da Natureza (CN) |
+| `NUM_INSCRITOS` | Número de alunos inscritos no ENEM |
+| `TP_DEPENDENCIA_ADM_ESC` | Dependência administrativa (1 - Federal; 2 - Estadual; 3 - Municipal; 4 - Privada) |
+| `TP_LOCALIZACAO_ESC` | Localização da escola (1 - Urbana; 2 - Rural) |
+| `IN_AUDITORIO` | Dependências físicas existentes e utilizadas na escola - Auditório (0 - Não; 1 - Sim) |
+| `IN_LABORATORIO_CIENCIAS` | Dependências físicas existentes e utilizadas na escola - Laboratório de ciências (0 - Não; 1 - Sim) |
+| `QT_PROF_ADMINISTRATIVOS` | Quantidade de profissionais que atuam na escola - Auxiliares de secretaria ou auxiliares administrativos, atendentes |
+| `QT_PROF_SERVICOS_GERAIS` | Total de profissionais que atuam na escola - Auxiliar de serviços gerais, porteiro(a), zelador(a), faxineiro(a), jardineiro(a) |
+| `QT_PROF_PSICOLOGO` | Quantidade de profissionais que atuam na escola - Psicólogo(a) escolar |
+| `FREQ_MAT_BAS_FEM` | Proporção das matrículas do ensino básico de alunos do gênero feminino |
+| `FREQ_MAT_BAS_PRETA` | Proporção das matrículas do ensino básico de alunos de cor/raça preta |
+| `MEDIA_ALUNOS_POR_TURMA_MED_D` | Média de matrículas por turma no Ensino Médio diurno |
+| `QT_DOC_MED_POR_ALUNO` | Quantidade de docentes por aluno no Ensino Médio |
+
+\newpage
+
+# Modelos de Regressão
+
+A variável alvo é a média das notas em Ciência da Natureza (MEDIA_NOTA_CN).
+
+## Estatístico
+
+```{r warning = FALSE}
+modelo_regressao_estatistico = lm(MEDIA_NOTA_CN ~ . , 
+                                  data = base_treino |> 
+                                    select(-c(Y, NUM_INSCRITOS)))
+summary(modelo_regressao_estatistico)
+```
+
+## XGBoost
+
+```{r cache = TRUE}
+matriz_treino = model.matrix(MEDIA_NOTA_CN ~ .,
+                             data = base_treino |> select(-c(Y, NUM_INSCRITOS)))
+matriz_treino = matriz_treino[,-1]
+
+matriz_teste = model.matrix(
+  MEDIA_NOTA_CN ~. , data = base_teste |> select(-c(Y, NUM_INSCRITOS)))
+matriz_teste = matriz_teste[,-1]
+
+set.seed(2026)
+modelo_regressao_xgb = xgboost(x = matriz_treino,
+                               y = base_treino$MEDIA_NOTA_CN,
+                               objective = "reg:squarederror",
+                               nrounds = 500,
+                               subsample = 0.5,
+                               learning_rate = 0.1)
+
+kable(tibble(
+  `Hiperparâmetro` = c(
+    "nrounds",
+    "subsample",
+    "learning_rate"
+  ),`Descrição` = c(
+      "Número de iterações do boosting",
+      "Proporção de observações amostradas aleatoriamente para treinar cada árvore",
+      "Taxa de aprendizado"
+  ), `Valor` = c(
+    "500",
+    "0.5",
+    "0.1"
+  )),align = "lll", caption = "Hiperparâmetros da XGBoost")
+
+```
+
+
+```{r}
+kable(xgb.importance(model = modelo_regressao_xgb) |> 
+        as.data.frame() |>
+        rename("Variáveis" = "Feature",
+               "Ganho" = "Gain") |>
+        arrange(desc(Ganho)) |>
+        select(`Variáveis`, Ganho),
+      caption = "Importância das variáveis para a xgb - Regressão")
+```
+
+
+## Previsões e Métricas
+
+```{r warning = FALSE}
+pred_treino_regressao_estatistico  = predict(
+  modelo_regressao_estatistico, 
+  newdata = base_treino)
+
+pred_teste_regressao_estatistico  = predict(
+  modelo_regressao_estatistico, 
+  newdata = base_teste)
+
+
+
+pred_treino_regressao_xgb  = predict(
+  modelo_regressao_xgb, 
+  newdata = matriz_treino)
+
+pred_teste_regressao_xgb  = predict(
+  modelo_regressao_xgb, 
+  newdata = matriz_teste)
+
+```
+
+```{r}
+metricas_reg <- function(observado, esperado, base_name, modelo_name){
+  
+  RMSE = Metrics::rmse(actual = observado,
+                       predicted = esperado)
+  
+  MAE = Metrics::mae(actual = observado,
+                     predicted = esperado)
+  
+  MAPE = Metrics::mape(actual = observado,
+                       predicted = esperado)
+  
+  R2 = 1 - Metrics::rse(actual = observado,
+                        predicted = esperado)
+  
+  
+  
+  return(tibble(
+    Base   = base_name,
+    Modelo = modelo_name,
+    RMSE   = RMSE,
+    MAE    = MAE,
+    MAPE   = MAPE,
+    R2     = R2
+  ))
+  
+}
+```
+
+```{r}
+b1 = metricas_reg(observado   = base_treino$MEDIA_NOTA_CN,
+                  esperado    = pred_treino_regressao_estatistico,
+                  base_name   = "Treino",
+                  modelo_name = "Reg. Linear")
+b2 = metricas_reg(observado = base_teste$MEDIA_NOTA_CN,
+                  esperado  = pred_teste_regressao_estatistico,
+                  base_name   = "Teste",
+                  modelo_name = "Reg. Linear")
+
+
+b3 = metricas_reg(observado = base_treino$MEDIA_NOTA_CN,
+                  esperado  = pred_treino_regressao_xgb,
+                  base_name   = "Treino",
+                  modelo_name = "XGBoost")
+b4 = metricas_reg(observado = base_teste$MEDIA_NOTA_CN,
+                  esperado  = pred_teste_regressao_xgb,
+                  base_name   = "Teste",
+                  modelo_name = "XGBoost")
+```
+
+```{r}
+kable(bind_rows(b1, b2, b3, b4),
+      caption = "Métricas de validação para os modelos de regressão",
+      digits = 3)
+```
+
+
+\newpage
+
+# Modelos de Classificação
+
+A variável alvo é uma indicadora para a média da nota de matemática (MEDIA_NOTA_MT) daquela escola maior ou igual o percentil 70 das médias das notas de matemática da base de treino.
+
+## Estatístico
+
+```{r}
+modelo_classificacao_estatistico = glm(
+  Y ~ . ,
+  family = binomial(link = "logit"), 
+  data = base_treino |> select(-c(MEDIA_NOTA_CN, NUM_INSCRITOS)))
+
+summary(modelo_classificacao_estatistico)
+```
+
+## XGBoost
+
+```{r cache = TRUE}
+matriz_treino = model.matrix(Y ~ .,
+                             data = base_treino |> select(-c(MEDIA_NOTA_CN, NUM_INSCRITOS)))
+matriz_treino = matriz_treino[,-1]
+
+matriz_teste = model.matrix(
+  Y ~. , data = base_teste |> select(-c(MEDIA_NOTA_CN, NUM_INSCRITOS)))
+matriz_teste = matriz_teste[,-1]
+
+set.seed(2026)
+modelo_classificacao_xgb = xgboost(x = matriz_treino,
+                                  y = factor(base_treino$Y),
+                                  objective = "binary:logistic",
+                                  nrounds = 500,
+                                  subsample = 0.5,
+                                  learning_rate = 0.1)
+
+kable(tibble(
+  `Hiperparâmetro` = c(
+    "nrounds",
+    "subsample",
+    "learning_rate"
+  ),`Descrição` = c(
+      "Número de iterações do boosting",
+      "Proporção de observações amostradas aleatoriamente para treinar cada árvore",
+      "Taxa de aprendizado"
+  ), `Valor` = c(
+    "500",
+    "0.5",
+    "0.1"
+  )),align = "lll", caption = "Hiperparâmetros do XGBoost")
+
+
+```
+
+```{r}
+kable(xgb.importance(model = modelo_classificacao_xgb) |> 
+        as.data.frame() |>
+        rename("Variáveis" = "Feature",
+               "Ganho" = "Gain") |>
+        arrange(desc(Ganho)) |>
+        select(`Variáveis`, Ganho),
+      caption = "Importância das variáveis para a xgb - Classificação")
+```
+
+
+## Previsões e Métricas
+
+```{r warning = FALSE}
+pred_treino_classificacao_estatistico  = predict(
+  modelo_classificacao_estatistico, 
+  newdata = base_treino,
+  type = "response")
+
+pred_teste_classificacao_estatistico  = predict(
+  modelo_classificacao_estatistico, 
+  newdata = base_teste,
+  type = "response")
+
+pred_treino_classificacao_xgb  = predict(
+  modelo_classificacao_xgb, 
+  newdata = matriz_treino,
+  type="response")
+
+pred_teste_classificacao_xgb  = predict(
+  modelo_classificacao_xgb, 
+  newdata = matriz_teste,
+  type="response")
+
+```
+
+### Cortes para a classificação
+
+```{r warning = FALSE}
+ROC = roc(response  = base_treino$Y,
+          predictor = pred_treino_classificacao_estatistico)
+
+corte_estatistico = coords(
+  ROC,
+  x = "best",
+  best.method = "youden",
+  ret = c("threshold"),
+  transpose = FALSE
+)
+
+ROC = 
+  roc(response  = base_treino$Y,
+      predictor = pred_treino_classificacao_xgb)
+
+corte_xgb = coords(
+  ROC,
+  x = "best",
+  best.method = "youden",
+  ret = c("threshold"),
+  transpose = FALSE
+)
+
+```
+
+
+```{r}
+metricas_cla <- function(observado, esperado, corte, base_name, modelo_name){
+  
+  AUC = Metrics::auc(actual = observado,
+                     predicted = esperado)
+  
+  classificado = ifelse(esperado > corte, 1, 0)
+  
+  Acuracia = Metrics::accuracy(actual = observado,
+                               predicted = classificado)
+  
+  Recall = Metrics::recall(actual = observado,
+                           predicted = classificado)
+  
+  Precision = Metrics::precision(actual = observado,
+                              predicted = classificado)
+  
+  F1_Score = 2*Precision*Recall/(Precision + Recall)
+  
+  
+  return(tibble(
+    Base      = base_name,
+    Modelo    = modelo_name,
+    Corte     =  corte,
+    AUC       = AUC,
+    Acuracia  = Acuracia,
+    Recall    = Recall,
+    Precision = Precision,
+    F1_Score  = F1_Score
+    
+  ))
+  
+}
+```
+
+```{r}
+b1 = metricas_cla(observado   = base_treino$Y,
+                  esperado    = pred_treino_classificacao_estatistico,
+                  corte       = as.numeric(corte_estatistico),
+                  base_name   = "Treino",
+                  modelo_name = "Reg. Logística")
+b2 = metricas_cla(observado = base_teste$Y,
+                  esperado  = pred_teste_classificacao_estatistico,
+                  corte       = as.numeric(corte_estatistico),
+                  base_name   = "Teste",
+                  modelo_name = "Reg. Logística")
+
+
+b3 = metricas_cla(observado   = base_treino$Y,
+                  esperado    = pred_treino_classificacao_xgb,
+                  corte       = as.numeric(corte_xgb),
+                  base_name   = "Treino",
+                  modelo_name = "XGBoost")
+b4 = metricas_cla(observado   = base_teste$Y,
+                  esperado    = pred_teste_classificacao_xgb,
+                  corte       = as.numeric(corte_xgb),
+                  base_name   = "Teste",
+                  modelo_name = "XGBoost")
+```
+
+```{r}
+kable(bind_rows(b1, b2 , b3, b4),
+      caption = "Métricas de validação para os modelos de classificação",
+      digits = 3)
+```
+
+\newpage
+
+# Modelos de Contagem
+
+A variável alvo é o número de inscritos (NUM_INSCRITOS) no Enem 2025 daquela escola
+
+## Estatístico
+
+```{r warning = FALSE}
+modelo_contagem_estatistico = glm(
+  NUM_INSCRITOS ~ . ,
+  family = poisson(link = "log"),
+  data = base_treino |> select(-c(MEDIA_NOTA_CN, Y))
+)
+summary(modelo_contagem_estatistico)
+```
+
+## XGBoost
+
+```{r cache = TRUE}
+matriz_treino = model.matrix(NUM_INSCRITOS ~ .,
+                             data = base_treino |> select(-c(MEDIA_NOTA_CN, Y)))
+matriz_treino = matriz_treino[,-1]
+
+matriz_teste = model.matrix(
+  NUM_INSCRITOS ~. , data = base_teste |> select(-c(MEDIA_NOTA_CN, Y)))
+matriz_teste = matriz_teste[,-1]
+
+set.seed(2026)
+modelo_contagem_xgb = xgboost(x = matriz_treino,
+                               y = base_treino$NUM_INSCRITOS,
+                               objective = "reg:squarederror",
+                               nrounds = 500,
+                               subsample = 0.5,
+                               learning_rate = 0.1)
+
+kable(tibble(
+  `Hiperparâmetro` = c(
+    "nrounds",
+    "subsample",
+    "learning_rate"
+  ),`Descrição` = c(
+      "Número de iterações do boosting",
+      "Proporção de observações amostradas aleatoriamente para treinar cada árvore",
+      "Taxa de aprendizado"
+  ), `Valor` = c(
+    "500",
+    "0.5",
+    "0.1"
+  )),align = "lll", caption = "Hiperparâmetros do XGBoost")
+
+
+```
+
+```{r}
+kable(xgb.importance(model = modelo_contagem_xgb) |> 
+        as.data.frame() |>
+        rename("Variáveis" = "Feature",
+               "Ganho" = "Gain") |>
+        arrange(desc(Ganho)) |>
+        select(`Variáveis`, Ganho),
+      caption = "Importância das variáveis para a xgb - Regressão contagem")
+```
+
+
+## Previsões e Métricas
+
+```{r warning = FALSE}
+pred_treino_contagem_estatistico  = predict(
+  modelo_contagem_estatistico, 
+  newdata = base_treino,
+  type = "response")
+
+pred_teste_contagem_estatistico  = predict(
+  modelo_contagem_estatistico, 
+  newdata = base_teste,
+  type = "response")
+
+pred_treino_contagem_xgb  = predict(
+  modelo_contagem_xgb, 
+  newdata = matriz_treino,
+  type = "response")
+
+pred_teste_contagem_xgb  = predict(
+  modelo_contagem_xgb, 
+  newdata = matriz_teste,
+  type = "response")
+
+```
+
+```{r}
+b1 = metricas_reg(observado   = base_treino$NUM_INSCRITOS,
+                  esperado    = pred_treino_contagem_estatistico,
+                  base_name   = "Treino",
+                  modelo_name = "Reg. Poisson")
+b2 = metricas_reg(observado = base_teste$NUM_INSCRITOS,
+                  esperado  = pred_teste_contagem_estatistico,
+                  base_name   = "Teste",
+                  modelo_name = "Reg. Poisson")
+
+
+b3 = metricas_reg(observado = base_treino$NUM_INSCRITOS,
+                  esperado  = pred_treino_contagem_xgb,
+                  base_name   = "Treino",
+                  modelo_name = "XGBoost")
+b4 = metricas_reg(observado = base_teste$NUM_INSCRITOS,
+                  esperado  = pred_teste_contagem_xgb,
+                  base_name   = "Teste",
+                  modelo_name = "XGBoost")
+```
+
+```{r}
+kable(bind_rows(b1, b2, b3, b4),
+      caption = "Métricas de validação para os modelos de contagem",
+      digits = 3)
+```
+
+# Conclusão
+
+Como pôde ser visto nas tabelas 4, 7 e 10, o XGBoost apresentou maior capacidade preditiva na base de teste do que os modelos estatísticos nos três problemas. Na regressão, o RMSE passou de 26,51 para 25,35 e o R2 de 0,618 para 0,650. Na classificação, a AUC passou de 0,904 para 0,913. Na contagem, o RMSE passou de 52,84 para 49,35 e o R2 de 0,389 para 0,467. Assim, o XGBoost é preferível no contexto de predição. Vale notar que o ganho na classificação foi pequeno, enquanto na contagem o ganho foi mais expressivo.
+
+No entanto, quando observamos a diferença nas métricas de treino e teste, os modelos estatísticos são mais consistentes, no sentido de que as métricas ficam bem próximas entre as bases (por exemplo, o R2 da regressão linear foi de 0,630 no treino e 0,618 no teste). Já no XGBoost a diferença é grande: o R2 da regressão foi de 0,897 no treino e 0,650 no teste, a AUC da classificação foi de 0,998 no treino e 0,913 no teste, e o R² da contagem foi de 0,894 no treino e 0,467 no teste. Essas diferenças indicam que o modelo está em overfitting.
+

@@ -1,0 +1,207 @@
+---
+title: "ARIMA/SARIMA em Série Temporal: IPCA Mensal"
+author: "Gabriel Miranda"
+format:
+  pdf:
+    toc: false
+    number-sections: false
+    fig-align: center
+    geometry:
+      - top=20mm
+      - bottom=20mm
+      - left=20mm
+      - right=20mm
+execute:
+  echo: true
+  warning: false
+  message: false
+  fig-align: center
+---
+
+```{r echo=FALSE, message=FALSE, warning=FALSE}
+library(tidyverse)
+library(tsibble)
+library(ggplot2)
+library(feasts)
+library(GetBCBData)
+library(tseries)
+library(knitr)
+library(fable)
+library(patchwork)
+
+beginDate = "1991-04-01"
+endDate = "1993-12-31"
+
+# Leitura e estruturação da série
+# df_ipca <- gbcbd_get_series(id = 433,
+#                            first.date = beginDate,
+#                            last.date = endDate) %>%
+#   rename(data = ref.date, ipca = value) %>%
+#   select(data, ipca) %>%
+#   mutate(mes = yearmonth(data)) %>%
+#   as_tsibble(index = mes)
+# 
+# save(df_ipca, file = "C:\\Users\\Usuario\\Desktop\\Especializacao\\Introducao a Series Temporais\\df_ipca.Rdata")
+
+load("C:\\Users\\Usuario\\Desktop\\Especializacao\\Introducao a Series Temporais\\df_ipca.Rdata")
+
+df_ipca_treino <- df_ipca %>%
+  filter(mes < yearmonth("1993-04"))
+
+df_ipca_teste <- df_ipca %>%
+  filter(mes >= yearmonth("1993-04"))
+
+```
+
+# Informações da Série Temporal
+
+- **Fonte dos dados:** Banco Central do Brasil / IBGE.
+- **Período analisado:** `r format(yearmonth(beginDate), "%m/%Y")` a `r format(yearmonth(endDate), "%m/%Y")`
+- **Frequência:** Mensal.
+
+
+```{r echo=FALSE, message=FALSE, warning=FALSE}
+ggplot(df_ipca_treino, aes(x = mes, y = ipca)) +
+  geom_line(color = "#374e55", linewidth = 0.6) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "gray50") +
+  labs(
+    title = paste0("Variação Mensal do IPCA (%) - ", 
+    year(beginDate), 
+    " a ", 
+    year(endDate)),
+    x = "Ano",
+    y = "Variação Mensal (%)"
+  ) +
+  theme_minimal()
+```
+
+## FAC e FACP
+
+```{r}
+par(mfrow = c(1, 2))
+acf(df_ipca_treino$ipca, lag.max = 36)
+pacf(df_ipca_treino$ipca, lag.max = 36)
+```
+
+A FAC decai e a FACP corta no lag 1, então eu vou rodar um ARIMA(1,1,0), onde AR(1) e com uma diferença.
+
+A título de curiosidade, vou estimar mais algumas opções para comparar o AIC.
+
+### ARIMA(1,1,0)
+
+```{r}
+arima_110 <- df_ipca_treino %>%
+  model(arima = ARIMA(ipca ~ pdq(1, 1, 0) ) )
+
+arima_110 %>% 
+  gg_tsresiduals()
+
+report(arima_110)
+```
+
+
+### ARIMA(1,1,1)
+
+```{r}
+arima_111 <- df_ipca_treino %>%
+  model(arima = ARIMA(ipca ~ pdq(1, 1, 1) ) )
+
+arima_111 %>% 
+  gg_tsresiduals()
+
+report(arima_111)
+```
+
+
+### SARIMA(1,1,1)(0,0,1)_6
+```{r}
+sarima_111_001_6 <- df_ipca_treino %>%
+  model(arima = ARIMA(ipca ~ pdq(1, 1, 0) + PDQ(0, 0, 1, period = 6)) )
+
+sarima_111_001_6 %>% 
+  gg_tsresiduals()
+
+report(sarima_111_001_6)
+```
+
+Podemos ver que o ARIMA(1,1,0) retorna o AIC mais baixo.
+
+## Gráficos
+
+```{r}
+df_ipca_treino <- df_ipca_treino %>%
+  mutate(
+    ipca_prev_arima_110        = augment(arima_110)$.fitted,
+    ipca_prev_arima_111        = augment(arima_111)$.fitted,
+    ipca_prev_sarima_111_001_6 = augment(sarima_111_001_6)$.fitted,
+  )
+
+previsao_arima_110 <- arima_110 %>%
+  forecast(new_data = df_ipca_teste)
+previsao_arima_111 <- arima_111 %>%
+  forecast(new_data = df_ipca_teste)
+previsao_sarima_111_001_6 <- sarima_111_001_6 %>%
+  forecast(new_data = df_ipca_teste)
+
+df_ipca_teste = df_ipca_teste %>%
+    mutate(
+      ipca_prev_arima_110        = previsao_arima_110$.mean,
+      ipca_prev_arima_111        = previsao_arima_111$.mean,
+      ipca_prev_sarima_111_001_6 = previsao_sarima_111_001_6$.mean
+    )
+```
+
+
+
+```{r}
+g_arima_110_treino = ggplot(df_ipca_treino, aes(x = mes)) +
+  geom_line(aes(y = ipca, color = "IPCA"), linewidth = 0.6) +
+  geom_line(aes(y = ipca_prev_arima_110, 
+  color = "IPCA ARIMA(1,1,0)"), 
+  linewidth = 0.6) +
+  geom_hline(yintercept = 0, 
+  linetype = "dashed", 
+  color = "gray50") +
+  scale_color_manual(values = c("IPCA" = "#374e55", 
+  "IPCA ARIMA(1,1,0)" = "#df8f44")) +
+  labs(
+    title = paste0("Variação Mensal do IPCA (%) - ", 
+    format(min(df_ipca_treino$data), "%m/%Y"), 
+    " a ", 
+    format(max(df_ipca_treino$data), "%m/%Y")),
+    x = "Ano",
+    y = "Variação Mensal (%)",
+    color = "Legenda"
+  ) +
+  theme_minimal()
+
+g_arima_110_teste = ggplot(df_ipca_teste, aes(x = mes)) +
+  geom_line(aes(y = ipca, color = "IPCA"), linewidth = 0.6) +
+  geom_line(aes(y = ipca_prev_arima_110, 
+  color = "IPCA ARIMA(1,1,0)"), 
+  linewidth = 0.6) +
+  geom_hline(yintercept = 0, 
+  linetype = "dashed", 
+  color = "gray50") +
+  scale_color_manual(values = c("IPCA" = "#374e55", 
+  "IPCA ARIMA(1,1,0)" = "#df8f44")) +
+  labs(
+    title = paste0("Variação Mensal do IPCA (%) - ", 
+    format(min(df_ipca_teste$data), "%m/%Y"), 
+    " a ", 
+    format(max(df_ipca_teste$data), "%m/%Y")),
+    x = "Ano",
+    y = "Variação Mensal (%)",
+    color = "Legenda"
+  ) +
+  theme_minimal()
+
+```
+
+```{r}
+g_arima_110_treino
+```
+
+```{r}
+g_arima_110_teste
+```

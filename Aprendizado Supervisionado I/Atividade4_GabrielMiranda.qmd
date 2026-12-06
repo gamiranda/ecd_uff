@@ -32,8 +32,8 @@ library(pROC)
 library(knitr)
 library(kableExtra)
 
-base_treino = read_csv2("base_treino_final.csv")
-base_teste  = read_csv2("base_teste_bruta.csv")
+base_treino = read_csv2("Aprendizado Supervisionado I/base_treino_final.csv")
+base_teste  = read_csv2("Aprendizado Supervisionado I/base_teste_bruta.csv")
 
 
 p70_media_mat = quantile(base_treino |>
