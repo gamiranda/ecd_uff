@@ -26,8 +26,10 @@ library(dplyr)
 library(tidyverse)
 library(knitr)
 library(tidymodels)
+library(gtsummary)
 library(butcher)
 
+theme_gtsummary_language("pt", big.mark = ".", decimal.mark = ",")
 
 # install.packages("ranger")
 # install.packages("xgboost")
@@ -52,7 +54,9 @@ tratamento_dados = function(dt){
             substr(CODMUNRES, 1, 2) %in% c(41, 42, 43) ~ "Sul",
             substr(CODMUNRES, 1, 2) %in% c(50, 51, 52, 53) ~ "CentroOeste",
           ),
-          IDADEPAI_PREENCHIDA = if_else(is.na(IDADEPAI), 0, 1)
+          IDADEPAI_PREENCHIDA = if_else(is.na(IDADEPAI), 0, 1),
+          ESCMAE = if_else(is.na(ESCMAE), 9, ESCMAE),
+          ESTCIVMAE = if_else(is.na(ESTCIVMAE), 9, ESTCIVMAE)
         ) |>
         select(-PESO, -CODMUNRES, -IDADEPAI) |>
         mutate_at(
@@ -100,7 +104,7 @@ calculando_metricas <- function(dt){
     mutate(Modelo = "XGB")
 
   # métricas sobre a classe
-  metricas_class = metric_set(accuracy, specificity, recall, precision, detection_prevalence)
+  metricas_class = metric_set(accuracy, specificity, recall, precision, f_meas, detection_prevalence)
 
   m_class_rl = dt |> 
     metricas_class(truth = BAIXO_PESO, 
@@ -131,11 +135,12 @@ calculando_metricas <- function(dt){
             "Especificidade" = "specificity",
             "Recall" = "recall",
             "Precisão" = "precision",
+            "F1-Score" = "f_meas",
             "Prevalencia de detecção" = "detection_prevalence"
            ) |>
            arrange(desc(AUCROC)) |>
            select(Modelo, AUCROC, AUCPR, `Brier Score`,
-                  Acurácia, Especificidade, Recall, `Precisão`, 
+                  Acurácia, Especificidade, Recall, `Precisão`, `F1-Score`,
                   `Prevalencia de detecção`) |>
            pivot_longer(-Modelo, names_to = "Métrica", values_to = "valor") |>
            pivot_wider(names_from = Modelo, values_from = valor)
@@ -162,21 +167,152 @@ calculando_metricas <- function(dt){
 # saveRDS(treino, "Aprendizado Supervisionado I\\SINASC_2024.rds")
 # saveRDS(teste,  "Aprendizado Supervisionado I\\SINASC_2025.rds")
 
-treino = readRDS("Aprendizado Supervisionado I\\SINASC_2024.rds")
-teste  = readRDS("Aprendizado Supervisionado I\\SINASC_2025.rds")
+treino = readRDS("SINASC_2024.rds")
+teste  = readRDS("SINASC_2025.rds")
 
-glimpse(treino)
+# glimpse(treino)
+```
+
+# Introdução
+
+
+Segundo a Organização Mundial da Saúde (OMS), Baixo Peso ao Nascer (BPN) é definido como peso inferior a 2500 gramas ao nascer independente do idade gestacional. Quando comparados com bebês que nasceram acima dessa linha de corte, nascidos de baixo peso possuem maior risco de óbito, podem apresentar problemas de crescimento e desenvolvimento intelectual. E quando adultos, podem apresentar maior risco de obesidade, desenvolvimento de doenças do coração e diabetes. Parto prematuro, má nutrição materna, consumo de alcool e cigarro durante a gestação são fatores já conhecidos que aumentam o risco de BPN. 
+
+A partir do momento que o médico possui a informação de que determinada gravidez possui alto risco de gerar um bebê com baixo peso, uma série de medidas podem ser tomadas para evitar esse desfecho. Melhorar o status nutricional da mãe e o acesso a acompanhamento pré-natal são medidas que tendem a diminuir o risco de Baixo Peso ao Nascer.
+
+Além disso, existe uma série de intervenções, em diferentes níveis, para previnir BPN. A nível nacional/regional podem ser adotados programas de proteção social, melhoria na qualidade de água, etc. Já a nível pessoa, a suplementação de nutrientes como ferro e ácido fólico contribuem para um melhor desenvolvimento da gravidez.
+
+A proporção de BPN no mundo varia, em média, entre cerca de 7\% e 17\%, com algumas regiões chegando até 26\%. A partir de dados obtidos no DATASUS SINASC, em 2022 a proporção de Baixo Peso ao Nascer no Brasil foi de 9\% . Conseguir prever com atencedência esse risco pode ser uma importante ferramenta para auxiliar o médico na condução daquela gestação.
+
+Trabalhos anteriores anteriores se ocuparam em desenvolver modelos de *Machine Learning* (ML) utilizando dados demográficos, condições de saúde pré-existentes e informações de exames pré-natal \cite{Ranjbar2023-la}. Nesse artigo nós buscamos desenvolver um modelo de *Machine Learning* com o objetivo de calcular a probabilidade de Baixo Peso ao Nascer utilizando as variáveis disponíveis n'O Sistema de Informações sobre Nascidos Vivos (SINASC).
+
+
+
+# Base de Dados
+
+As descobertas desse estudo foram baseadas no Sistema de Informações sobre Nascidos Vivos (SINASC). Este programa foi implementado em 1990 com o objetivo de coletar dados sobre os nascimentos em todo território nacional e para todos os níveis do Sistema de Saúde. Agrupados por ano, as bases disponibilizadas contemplam uma série de informações demográficas sobre a mãe e o pai, além de informações sobre o próprio nascido. Foram selecionados os períodos de 2024 para comporem a base de treino/validação e o período de 2025 para a base de teste.
+
+```{r}
+kable(
+  tibble(
+    Base    = c("Treino", "Teste"),
+    Total   = c(nrow(treino), nrow(teste)),
+    `% BPN` = c(
+      round(100 * sum(treino$BAIXO_PESO == 1)/nrow(treino), 2),
+      round(100 * sum(teste$BAIXO_PESO == 1)/nrow(teste), 2)
+    )
+  ),
+  caption = c("Total de partos na base de Treino e Teste")
+)
+```
+
+A variável preditora será uma indicadora sobre Baixo Peso ao Nascer criada a partir da variável PESO. Se o parto foi menor do que 2500g, baixo peso. Já para as variáveis explicativas foram consideradas das variáveis que são possíveis de serem coletadas até os primeiros meses da gestação. Na tabela a seguir estão descritas essas variáveis estratificadas pelo desfecho de Baixo Peso ao Nascer.
+
+```{r}
+
+Tabela1 <- treino %>%
+  mutate(
+    ESTCIVMAE = factor(
+      as.character(ESTCIVMAE),
+      levels = c("1", "2", "3", "4", "5"),
+      labels = c("Solteira", "Casada", "Viúva",
+                 "Separada judicialmente/divorciada", "União estável")
+    ),
+    ESCMAE = factor(
+      as.character(ESCMAE),
+      levels = c("1", "2", "3", "4", "5"),
+      labels = c("Nenhuma", "1 a 3 anos", "4 a 7 anos",
+                 "8 a 11 anos", "12 anos ou mais"),
+      ordered = TRUE
+    ), 
+    RACACORMAE = factor(
+      as.character(RACACORMAE),
+      levels = c("1", "2", "3", "4", "5"),
+      labels = c("Branca", "Preta", "Amarela", "Parda", "Indígena")
+    ),
+    GRAVIDEZ = factor(
+      as.character(GRAVIDEZ),
+      levels = c("1", "2", "3"),
+      labels = c("Única", "Dupla", "Tripla ou mais")
+    ), 
+    BAIXO_PESO = factor(
+      BAIXO_PESO,
+      levels = c(0, 1),
+      labels = c("Peso adequado (≥ 2.500 g)", "Baixo peso (< 2.500 g)")
+    ), 
+    IDADEPAI_PREENCHIDA = factor(
+      IDADEPAI_PREENCHIDA,
+      levels = c(0, 1),
+      labels = c("Não", "Sim")
+  )) %>%
+  tbl_summary(
+    by = "BAIXO_PESO",
+    statistic = list(
+      all_categorical() ~ "{n} ({p}%)",
+      all_continuous() ~ "{mean} ({sd})"
+    ),
+    digits = list(all_categorical() ~ c(0, 1),
+                  all_continuous()~1),
+    label = list(
+      # BAIXO_PESO ~ "Baixo Peso ao Nascer",
+      RACACORMAE ~ "Raça/Cor da Mãe",
+      ESCMAE ~ "Escolaridade da Mãe",
+      ESTCIVMAE ~ "Est. Civil da Mãe",
+      GRAVIDEZ ~ "Gravidez",
+      IDADEMAE ~ "Idade da Mãe",
+      IDADEPAI_PREENCHIDA ~ "Idade do Pai Preenchida",
+      QTDFILVIVO ~ "Qtd. Filhos Vivos",
+      QTDFILMORT ~ "Qtd. Filhos Mortos",
+      QTDGESTANT ~ "Qtd. Gestações Anteriores",
+      QTDPARTNOR ~ "Qtd. Partos Normais",
+      QTDPARTCES ~ "Qtd. Partos Cesáreos",
+      REGIAO ~ "Região"
+    )
+  ) %>%
+  # modify_header(
+  #   label  ~ "**Variável**",
+  #   stat_0 ~ "**Total (N = {N})**",
+  #   all_stat_cols(FALSE) ~ "**{level}**\nN = {n}"
+  # ) %>%
+  bold_labels() %>%
+  modify_footnote(
+    all_stat_cols() ~ 
+      "Variáveis qualitativas: n (%); Variáveis quantitativas: média (DP).") %>%
+  modify_caption("**Tabela 2. Características maternas e da gestação segundo baixo peso ao nascer na base de Treino**")
+Tabela1
 ```
 
 
+# Metodologia
+
+A população alvo foi divida conforme o seu peso, nascidos com menos de 2500g foram chamados Baixo Peso ao Nascer e nascidos com peso registrado maior ou igual a 2500g, Não Baixo Peso ao Nascer. Observações sem o peso registrado foram desconsiderados da base de dados.
+
+Para desenvolver o modelo preditor, foram utilizados a Regressão Logística, Floresta Aleatória e *XGBoost*. Para selecionar quais variáveis seriam consideradas no estudos como preditoras, duas linhas foram seguidas: variáveis sem ligação direta com o bebê e o parto, uma vez que o objetivo do modelo é prever com antecedência para que intervenções médicas possam evitar esse desfecho. Desse modo, foram mantidas como possíveis variáveis dependentes a idade da mãe, idade do pai, estado civil da mãe, escolaridade em anos de estudo concluídos da mãe, número de filhos vivos e perdas fetais/abortos, número de partos normais e cesáreos, cor da mãe e tipo de gravidez. 
+
+Todas as variáveis selecionadas possuiam valores faltantes, que foram imputadas da seguinte forma:
+
+- Variáveis categoricas: Imputadas com a moda
+- Variáveis numéricas: Imputadas com a média
+
+Além disso, as variáveis categoricas foram transformadas em dummy e todas as variáveis foram Normalizadas. Apesar da Normalização não impactar na Random Forest e no XGBoost, pode impactar na Regressão Logística.
+
+
+. Com exceção das variáveis ESTCIVMAE e ESCMAE, que foram substituídas por 9, visto que é um valor padrão para dados faltantes da própria base e foi considerada como uma categoria em si.
+
+Apesar dos dados estarem desbalanceados, optou-se por não aplicar nenhuma técnica de balanceamento. O artigo [*To SMOTE, or not to SMOTE*](https://arxiv.org/abs/2201.08528) dos pesquisadores Yotam Elor e Hadar Averbuch-Elor demonstrou que técnicas de balanceamento de dados não melhoram a capacidade preditiva de modelos estado da arte, como os algoritmos de boosting. A recomendação é otimizar o *threshold* para melhorar modelos desbalanceados, o que foi aplicado neste artigo.
+
+# Análise dos resultados
 
 ```{r}
 #| label: split-recipe
 
-set.seed(29)
+set.seed(2026)
 
 # Split treino-validacao
 split = initial_split(treino, prop = 0.8, strata = BAIXO_PESO)
+
+rm(treino)
+
 train = training(split)
 validation  = testing(split)
 
@@ -229,17 +365,17 @@ wf_xgb = workflow(rec, xgb_spec)
 ```{r}
 #| label: fit_rl
 
-a = Sys.time()
-fit_rl = fit(wf_rl, train)
-tempo_rl = Sys.time() - a
-
-fit_rl_leve = butcher(fit_rl)
-saveRDS(fit_rl_leve, "fit_rl_leve.rds")
-
-# Retorna os coeficientes com seus pvalores
-fit_rl |>
-  extract_fit_parsnip() |>
-  tidy()
+# a = Sys.time()
+# fit_rl = fit(wf_rl, train)
+# tempo_rl = Sys.time() - a
+# 
+# fit_rl_leve = butcher(fit_rl)
+# saveRDS(fit_rl_leve, "fit_rl_leve.rds")
+# 
+# # Retorna os coeficientes com seus pvalores
+# fit_rl |>
+#   extract_fit_parsnip() |>
+#   tidy()
 
 fit_rl = readRDS("fit_rl_leve.rds")
 ```
@@ -247,12 +383,12 @@ fit_rl = readRDS("fit_rl_leve.rds")
 ```{r cache = TRUE}
 #| label: fit_rf
 
-a = Sys.time()
-fit_rf  = fit(wf_rf,  train)
-tempo_rf = Sys.time() - a
-
-fit_rf_leve = butcher(fit_rf)
-saveRDS(fit_rf_leve, "fit_rf_leve.rds")
+# a = Sys.time()
+# fit_rf  = fit(wf_rf,  train)
+# tempo_rf = Sys.time() - a
+# 
+# fit_rf_leve = butcher(fit_rf)
+# saveRDS(fit_rf_leve, "fit_rf_leve.rds")
 
 fit_rf = readRDS("fit_rf_leve.rds")
 
@@ -261,12 +397,12 @@ fit_rf = readRDS("fit_rf_leve.rds")
 ```{r}
 #| label: fit_xgb
 
-a = Sys.time()
-fit_xgb = fit(wf_xgb, train)
-tempo_xgb = Sys.time() - a
-
-fit_xgb_leve = butcher(fit_xgb)
-saveRDS(fit_xgb_leve, "fit_xgb_leve.rds")
+# a = Sys.time()
+# fit_xgb = fit(wf_xgb, train)
+# tempo_xgb = Sys.time() - a
+# 
+# fit_xgb_leve = butcher(fit_xgb)
+# saveRDS(fit_xgb_leve, "fit_xgb_leve.rds")
 
 fit_xgb = readRDS("fit_xgb_leve.rds")
 ```
@@ -423,18 +559,10 @@ digits = 3)
 
 ```{r}
 kable(calculando_metricas(teste),
-caption = paste0("Métricas de desempenho dos modelos na base de Validação - N = ", nrow(teste)),
+caption = paste0("Métricas de desempenho dos modelos na base de Teste - N = ", nrow(teste)),
 digits = 3)
 ```
 
+# Conclusão
 
-
-
-
-
-
-
-
-
-
-
+A proposta de desenvolver um modelo de \textit{Machine Learning} capaz de prever o risco de baixo peso ao nascer utilizando a base de dados do SINASC não foi concluído de forma satisfatória, uma vez que o modelo criado carece de capacidade preditiva no desfecho de interesse. Utilizar o DATASUS limitou o tipo de variável disponível para o desenvolvimento, indicando que somente variáveis demográficas não são suficientes para a criação de um modelo preditivo.
