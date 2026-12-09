@@ -1,0 +1,260 @@
+---
+title: "Modelo de previsão para Baixo Peso ao Nascer"
+subtitle: "Aprendizado Supervisionado I"
+author: "Gabriel Miranda"
+lang: pt
+format:
+  revealjs:
+    theme: simple
+    slide-number: true
+    width: 1280
+    height: 720
+    transition: fade
+    embed-resources: true
+    footer: "Previsão de BPN com dados do SINASC"
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(knitr)
+
+theme_set(theme_minimal(base_size = 18))
+cor_destaque <- "#2C6E9B"
+
+pct <- function(x, d = 1) scales::percent(x, accuracy = 10^-d, decimal.mark = ",")
+```
+
+<style>
+.reveal { font-size: 32px; }
+.reveal h2 { font-size: 1.5em; }
+.reveal table { font-size: 0.62em; margin: 0 auto; }
+.reveal .small { font-size: 0.8em; }
+.reveal .destaque { color: #2C6E9B; font-weight: bold; }
+</style>
+
+## Contexto e objetivo
+
+**Baixo Peso ao Nascer (BPN)**: peso < 2.500 g, independente da idade gestacional
+
+- Maior risco de óbito neonatal e de problemas de crescimento e desenvolvimento
+- Na vida adulta, maior risco de obesidade, doenças do coração e diabetes
+- Cerca de **9%** dos nascimentos no Brasil são de baixo peso (SINASC, 2024)
+- Se o risco é conhecido cedo, há o que fazer: suplementação, nutrição, acompanhamento pré-natal
+
+::: {.callout-note appearance="simple"}
+**Objetivo:** desenvolver um modelo de *Machine Learning* que estime a probabilidade de BPN usando apenas variáveis do SINASC disponíveis **antes do parto**.
+:::
+
+
+## Base de dados: SINASC
+
+Sistema de Informações sobre Nascidos Vivos, em operação desde 1990, com cobertura nacional.
+
+```{r}
+#| label: tab-bases
+
+tibble(
+  Base = c("Treino", "Validação", "Teste"),
+  Origem = c("SINASC 2024 (80%)", "SINASC 2024 (20%)", "SINASC 2025"),
+  Nascimentos = c(1911283, 477821, 2456486),
+  `% BPN` = c(9.48, 9.48, 9.18)
+) |>
+  kable(format.args = list(big.mark = ".", decimal.mark = ","), digits = 2)
+```
+
+::: {.small}
+- **Variáveis preditoras** (conhecidas antes do parto): idade, escolaridade, estado civil, raça/cor e histórico obstétrico da mãe, tipo de gravidez, região e indicador de idade do pai preenchida
+- **Teste em um ano posterior** ao do treino, que simula o uso real do modelo
+- Divisão 80/20 de 2024 estratificada pelo desfecho
+:::
+
+## Análise exploratória
+
+```{r}
+#| label: dados-eda
+
+gravidez <- tibble(
+  Categoria = factor(c("Única", "Dupla", "Tripla ou mais"),
+                     levels = c("Única", "Dupla", "Tripla ou mais")),
+  normal = c(2141727, 19818, 46),
+  bpn    = c(191645, 33647, 932)
+) |> mutate(taxa = bpn / (bpn + normal))
+
+escolaridade <- tibble(
+  Categoria = factor(c("Nenhuma", "1 a 3 anos", "4 a 7 anos", "8 a 11 anos", "12 anos ou mais"),
+                     levels = c("Nenhuma", "1 a 3 anos", "4 a 7 anos", "8 a 11 anos", "12 anos ou mais")),
+  normal = c(5179, 18411, 195148, 1394663, 536648),
+  bpn    = c(1002, 2509, 24170, 145090, 52471)
+) |> mutate(taxa = bpn / (bpn + normal))
+
+grafico_taxa <- function(d, titulo) {
+  ggplot(d, aes(x = Categoria, y = taxa)) +
+    geom_col(fill = cor_destaque) +
+    geom_hline(yintercept = 0.0948, linetype = "dashed") +
+    geom_text(aes(label = pct(taxa)), vjust = -0.4, size = 5.5) +
+    scale_y_continuous(labels = scales::percent_format(accuracy = 1, decimal.mark = ","),
+                       expand = expansion(mult = c(0, 0.15))) +
+    labs(title = titulo, x = NULL, y = "% de baixo peso") +
+    theme(axis.text.x = element_text(size = 13))
+}
+```
+
+:::: {.columns}
+
+::: {.column width="50%"}
+```{r}
+#| fig-width: 6
+#| fig-height: 4.6
+
+grafico_taxa(gravidez, "Tipo de gravidez")
+```
+:::
+
+::: {.column width="50%"}
+```{r}
+#| fig-width: 6
+#| fig-height: 4.6
+
+grafico_taxa(escolaridade, "Escolaridade da mãe")
+```
+:::
+
+::::
+
+::: {.small}
+Linha tracejada: proporção geral de BPN (9,5%). A gravidez múltipla é o sinal mais forte, mas responde por apenas **~15%** dos casos; as demais variáveis diferenciam pouco.
+:::
+
+
+## Metodologia
+
+:::: {.columns}
+
+::: {.column width="50%"}
+**Pré-processamento** (ajustado só no treino)
+
+- Imputação: moda (categóricas) e mediana (numéricas); ausentes em escolaridade e estado civil viram categoria "ignorado"
+- *Dummies* e normalização
+
+**Desbalanceamento (~9% de BPN)**
+
+- Sem SMOTE nem reamostragem
+- Ponto de corte otimizado na curva ROC (treino)
+:::
+
+::: {.column width="50%"}
+**Modelos** (hiperparâmetros fixos, sem tuning)
+
+| Modelo | Configuração |
+|:--|:--|
+| Regressão Logística | `glm` |
+| Random Forest | 300 árvores, `min_n` = 50 |
+| XGBoost | 500 árvores, profundidade 6, taxa de aprendizado 0,05, `min_n` = 50, amostra de 80% |
+
+**Métricas:** AUCROC, AUCPR, *Brier*, *recall*, especificidade, precisão, F1
+:::
+
+::::
+
+
+## Resultados: desempenho na base de teste (2025)
+
+```{r}
+#| label: tab-teste
+
+tibble(
+  Métrica = c("AUCROC", "AUCPR", "Brier Score", "Recall", "Especificidade",
+              "Precisão", "F1-Score", "Prevalência de detecção"),
+  `XGBoost`             = c(0.648, 0.253, 0.076, 0.580, 0.616, 0.132, 0.216, 0.402),
+  `Random Forest`       = c(0.643, 0.249, 0.076, 0.549, 0.642, 0.134, 0.216, 0.375),
+  `Regressão Logística` = c(0.627, 0.240, 0.076, 0.559, 0.607, 0.126, 0.205, 0.408)
+) |>
+  kable(digits = 3, format.args = list(decimal.mark = ","))
+```
+
+- **XGBoost** teve a maior AUCROC, AUCPR e *recall*; Random Forest empata em F1 e *Brier* e tem maior especificidade
+- A diferença entre XGBoost e Random Forest é pequena (0,005 de AUCROC)
+- A Regressão Logística fica ~0,02 abaixo, mas é a mais simples e interpretável
+
+## Treino e validação vs. teste
+
+:::: {.columns}
+
+::: {.column width="60%"}
+```{r}
+#| label: auc-bases
+#| fig-width: 7
+#| fig-height: 5.5
+#| fig-align: center
+
+tibble(
+  Base = rep(c("Treino", "Validação", "Teste"), each = 3),
+  Modelo = rep(c("Random Forest", "XGBoost", "Regressão Logística"), times = 3),
+  AUCROC = c(0.685, 0.651, 0.625,
+             0.685, 0.650, 0.625,
+             0.643, 0.648, 0.627),
+  AUCPR  = c(0.304, 0.262, 0.241,
+             0.301, 0.260, 0.241,
+             0.249, 0.253, 0.240)
+) |>
+  pivot_longer(c(AUCROC, AUCPR), names_to = "Métrica", values_to = "valor") |>
+  mutate(Base = factor(Base, levels = c("Treino", "Validação", "Teste")),
+         Métrica = factor(Métrica, levels = c("AUCROC", "AUCPR"))) |>
+  ggplot(aes(x = Base, y = valor, color = Modelo, group = Modelo)) +
+  geom_line(linewidth = 1.2) +
+  geom_point(size = 3) +
+  facet_wrap(~ Métrica, scales = "free_y") +
+  scale_color_manual(values = c("Random Forest" = "#D55E00",
+                                "XGBoost" = "#2C6E9B",
+                                "Regressão Logística" = "grey40")) +
+  labs(x = NULL, y = NULL, color = NULL) +
+  theme(legend.position = "bottom")
+```
+:::
+
+::: {.column width="40%" .small}
+- Em 2024, a **Random Forest** parecia a melhor (AUCROC 0,685), sem diferença entre treino e validação
+- Em 2025 ela cai para 0,643; **XGBoost e Regressão Logística ficam estáveis**
+- Hipótese: padrões específicos de 2024 não se repetem em 2025. Por isso validar em um **período posterior** foi decisivo
+:::
+
+::::
+
+## O que o desempenho significa na prática
+
+```{r}
+#| label: tab-referencia
+
+tibble(
+  Métrica = c("AUCROC", "AUCPR", "Brier Score", "Acurácia",
+              "Precisão", "Pop. sinalizada como alto risco"),
+  `Melhor modelo (XGBoost)` = c("0,648", "0,253", "0,076", "0,613", "0,132", "40%"),
+  `Referência` = c("0,500 (aleatório)", "0,092 (prevalência)", "-",
+                   "0,908 (prever \"nunca BPN\")", "0,092 (prevalência)", "-")
+) |>
+  kable()
+```
+
+- Existe sinal (AUCPR ≈ 2,7× a referência), mas **pequeno**
+- De cada 100 gestações sinalizadas, **~87 são alarmes falsos**, e 4 em cada 10 gestações seriam sinalizadas
+- A acurácia engana: o modelo "perde" para quem nunca prevê BPN, porque o ponto de corte privilegia o *recall* (~58%)
+
+## Conclusões
+
+- O melhor modelo, o **XGBoost**, teve AUCROC de **0,648** e AUCPR de **0,253** no teste: **capacidade preditiva limitada**
+- Variáveis **demográficas e obstétricas do SINASC não bastam**: faltam fatores clínicos e comportamentais (nutrição, tabagismo, álcool, hipertensão, prematuridade prévia)
+- **Validar em um período posterior** mudou a escolha do modelo: a Random Forest não se manteve em 2025
+
+## Limitações e próximos passos
+
+- Hiperparâmetros fixos: ajustar com validação temporal
+- Ponto de corte pelo custo clínico, e não pela curva ROC; checar calibração
+- Incluir variáveis clínicas de outras fontes

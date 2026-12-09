@@ -2,6 +2,7 @@
 title: "Modelo de previsão para Baixo Peso ao Nascer"
 subtitle: "Aprendizado Supervisionado I"
 author: "Gabriel Miranda"
+lang: pt
 format:
   pdf:
     toc: false
@@ -182,11 +183,9 @@ A partir do momento que o médico possui a informação de que determinada gravi
 
 Além disso, existe uma série de intervenções, em diferentes níveis, para previnir BPN. A nível nacional/regional podem ser adotados programas de proteção social, melhoria na qualidade de água, etc. Já a nível pessoa, a suplementação de nutrientes como ferro e ácido fólico contribuem para um melhor desenvolvimento da gravidez.
 
-A proporção de BPN no mundo varia, em média, entre cerca de 7\% e 17\%, com algumas regiões chegando até 26\%. A partir de dados obtidos no DATASUS SINASC, em 2022 a proporção de Baixo Peso ao Nascer no Brasil foi de 9\% . Conseguir prever com atencedência esse risco pode ser uma importante ferramenta para auxiliar o médico na condução daquela gestação.
+A proporção de BPN no mundo varia, em média, entre cerca de 7\% e 17\%, com algumas regiões chegando até 26\%. A partir de dados obtidos no DATASUS SINASC, em 2024 a proporção de Baixo Peso ao Nascer no Brasil foi de 9\% . Conseguir prever com atencedência esse risco pode ser uma importante ferramenta para auxiliar o médico na condução daquela gestação.
 
-Trabalhos anteriores anteriores se ocuparam em desenvolver modelos de *Machine Learning* (ML) utilizando dados demográficos, condições de saúde pré-existentes e informações de exames pré-natal \cite{Ranjbar2023-la}. Nesse artigo nós buscamos desenvolver um modelo de *Machine Learning* com o objetivo de calcular a probabilidade de Baixo Peso ao Nascer utilizando as variáveis disponíveis n'O Sistema de Informações sobre Nascidos Vivos (SINASC).
-
-
+\newpage
 
 # Base de Dados
 
@@ -206,7 +205,7 @@ kable(
 )
 ```
 
-A variável preditora será uma indicadora sobre Baixo Peso ao Nascer criada a partir da variável PESO. Se o parto foi menor do que 2500g, baixo peso. Já para as variáveis explicativas foram consideradas das variáveis que são possíveis de serem coletadas até os primeiros meses da gestação. Na tabela a seguir estão descritas essas variáveis estratificadas pelo desfecho de Baixo Peso ao Nascer.
+A variável preditora será uma indicadora sobre Baixo Peso ao Nascer criada a partir da variável PESO. Se o parto foi menor do que 2500g, baixo peso. Já para as variáveis explicativas foram consideradas as que são possíveis de serem coletadas até os primeiros meses da gestação. Na tabela a seguir estão descritas essas variáveis estratificadas pelo desfecho de Baixo Peso ao Nascer.
 
 ```{r}
 
@@ -238,7 +237,7 @@ Tabela1 <- treino %>%
     BAIXO_PESO = factor(
       BAIXO_PESO,
       levels = c(0, 1),
-      labels = c("Peso adequado (≥ 2.500 g)", "Baixo peso (< 2.500 g)")
+      labels = c("Peso adequado", "BPN")
     ), 
     IDADEPAI_PREENCHIDA = factor(
       IDADEPAI_PREENCHIDA,
@@ -282,26 +281,159 @@ Tabela1 <- treino %>%
 Tabela1
 ```
 
+\newpage
 
 # Metodologia
 
-A população alvo foi divida conforme o seu peso, nascidos com menos de 2500g foram chamados Baixo Peso ao Nascer e nascidos com peso registrado maior ou igual a 2500g, Não Baixo Peso ao Nascer. Observações sem o peso registrado foram desconsiderados da base de dados.
+## Definição do desfecho e divisão dos dados
 
-Para desenvolver o modelo preditor, foram utilizados a Regressão Logística, Floresta Aleatória e *XGBoost*. Para selecionar quais variáveis seriam consideradas no estudos como preditoras, duas linhas foram seguidas: variáveis sem ligação direta com o bebê e o parto, uma vez que o objetivo do modelo é prever com antecedência para que intervenções médicas possam evitar esse desfecho. Desse modo, foram mantidas como possíveis variáveis dependentes a idade da mãe, idade do pai, estado civil da mãe, escolaridade em anos de estudo concluídos da mãe, número de filhos vivos e perdas fetais/abortos, número de partos normais e cesáreos, cor da mãe e tipo de gravidez. 
+A variável resposta foi definida a partir do peso ao nascer registrado no SINASC: nascidos com menos de 2.500 g foram classificados como Baixo Peso ao Nascer (BPN, classe positiva) e os demais, como Não BPN. Nascimentos sem peso registrado foram excluídos.
 
-Todas as variáveis selecionadas possuiam valores faltantes, que foram imputadas da seguinte forma:
+Os dados de 2024 foram usados para o desenvolvimento dos modelos e divididos aleatoriamente, de forma estratificada pelo desfecho e com semente fixa (`set.seed(2026)`), em 80% para treino (1.911.283 nascimentos) e 20% para validação (477.821). Os nascimentos de 2025 (2.456.486) formam a base de teste. Essa base é posterior no tempo ao treino e não foi usada em nenhuma etapa do ajuste, nem para a escolha do ponto de corte. Ela simula o uso real do modelo, em que ele é aplicado a gestações de um período futuro. A validação aleatória dentro de 2024, por vir do mesmo ano do treino, não detecta mudanças entre os anos, e por isso o teste temporal é a avaliação mais confiável de generalização. Apesar de não se tratar de um modelo com dependência no tempo, qualquer modelo pode ser considerado temporal, uma vez que ele é treinado com uma base do passado para prever dados futuros.
 
-- Variáveis categoricas: Imputadas com a moda
-- Variáveis numéricas: Imputadas com a média
+## Seleção e preparo das variáveis
 
-Além disso, as variáveis categoricas foram transformadas em dummy e todas as variáveis foram Normalizadas. Apesar da Normalização não impactar na Random Forest e no XGBoost, pode impactar na Regressão Logística.
+O objetivo do modelo é estimar o risco com antecedência suficiente para que intervenções possam evitar o desfecho. Por isso, foram mantidas apenas variáveis disponíveis antes do parto e sem relação direta com o recém-nascido ou com o parto. Foram excluídas, por exemplo, sexo do bebê, Apgar, tipo de parto e idade gestacional. As variáveis consideradas foram:
+
+- da mãe: idade, estado civil, escolaridade (anos de estudo concluídos), raça/cor, número de filhos vivos, número de perdas fetais e/ou abortos, número de gestações anteriores e número de partos normais e cesáreos;
+- da gestação: tipo de gravidez (única, dupla, tripla ou mais);
+- do pai: a idade do pai não foi usada como variável numérica, pois não é informada em cerca de 67% dos nascimentos. Em seu lugar foi criado um indicador de preenchimento (sim/não);
+- geográfica: a região do país (Norte, Nordeste, Sudeste, Sul e Centro-Oeste), derivada dos dois primeiros dígitos do código do município de residência da mãe.
+
+Os valores faltantes foram tratados em duas etapas. Primeiro, nas variáveis estado civil e escolaridade da mãe, os valores ausentes foram recodificados como 9, que é o código de "ignorado" do próprio SINASC, e mantidos como uma categoria. Em seguida, as demais variáveis foram tratadas por uma receita (*recipe*) do `tidymodels` ajustada somente na base de treino e aplicada à validação e ao teste, o que evita *data leakage*. A receita realiza, nesta ordem:
+
+1. imputação pela moda nas variáveis categóricas e pela mediana nas numéricas;
+2. transformação das variáveis categóricas em variáveis *dummy*;
+3. normalização (média zero e desvio padrão um) de todos os preditores.
+
+A normalização não altera os resultados da Random Forest nem do XGBoost, mas é relevante para a Regressão Logística.
+
+## Modelos e hiperparâmetros
+
+Foram ajustados três modelos de classificação, todos com a mesma receita de pré-processamento:
+
+- **Regressão Logística**, com o motor `glm` e sem regularização;
+- **Random Forest**, com o motor `ranger`, 300 árvores e mínimo de 50 observações por nó (`min_n = 50`), mantidos os demais parâmetros no padrão do pacote;
+- **XGBoost**, com 500 árvores, profundidade máxima de 6, taxa de aprendizado de 0,05, mínimo de 50 observações por nó e amostragem de 80% das observações a cada árvore (`sample_size = 0,8`), mantidos os demais parâmetros no padrão do pacote.
+
+Os hiperparâmetros foram definidos *a priori* e mantidos fixos.
+
+## Desbalanceamento e ponto de corte
+
+O desfecho é desbalanceado (cerca de 9% de BPN). Optou-se por não aplicar técnicas de reamostragem. O artigo [*To SMOTE, or not to SMOTE*](https://arxiv.org/abs/2201.08528), de Yotam Elor e Hadar Averbuch-Elor, indica que o SMOTE e técnicas semelhantes não trazem ganho para classificadores robustos, como os algoritmos de *boosting*, e que ajustar o ponto de corte de classificação é uma alternativa mais simples. Seguindo essa recomendação, o ponto de corte de cada modelo foi escolhido na base de treino como o ponto da curva ROC mais próximo do canto superior esquerdo, ou seja, o que minimiza a distância euclidiana até sensibilidade e especificidade iguais a 1. Esse valor foi então mantido fixo na validação e no teste. Esse critério dá o mesmo peso a falsos positivos e falsos negativos e não incorpora o custo clínico ou assistencial de cada erro.
+
+## Métricas de avaliação
+
+Os modelos foram comparados por métricas calculadas sobre a probabilidade prevista, que não dependem de ponto de corte: AUCROC, AUCPR e *Brier Score*. Foram usadas também métricas de classificação no ponto de corte escolhido: acurácia, especificidade, *recall* (sensibilidade), precisão, F1-Score e prevalência de detecção (proporção de nascimentos classificados como de alto risco). Todas consideram o BPN como classe positiva. Como a acurácia é pouco informativa em um desfecho raro, o AUCPR, o *recall* e a precisão receberam mais atenção, sempre em comparação com a prevalência do desfecho como referência.
+
+As análises foram feitas em R, com os pacotes `tidymodels` (incluindo `ranger` e `xgboost`) e `gtsummary`.
 
 
-. Com exceção das variáveis ESTCIVMAE e ESCMAE, que foram substituídas por 9, visto que é um valor padrão para dados faltantes da própria base e foi considerada como uma categoria em si.
-
-Apesar dos dados estarem desbalanceados, optou-se por não aplicar nenhuma técnica de balanceamento. O artigo [*To SMOTE, or not to SMOTE*](https://arxiv.org/abs/2201.08528) dos pesquisadores Yotam Elor e Hadar Averbuch-Elor demonstrou que técnicas de balanceamento de dados não melhoram a capacidade preditiva de modelos estado da arte, como os algoritmos de boosting. A recomendação é otimizar o *threshold* para melhorar modelos desbalanceados, o que foi aplicado neste artigo.
 
 # Análise dos resultados
+
+A base de treino (SINASC 2024) reúne 2.389.104 nascimentos com peso registrado, dos quais 9,48% foram de baixo peso; na base de teste (SINASC 2025) a proporção é de 9,18%. O desfecho é desbalanceado: aproximadamente 1 em cada 11 nascidos vivos tem baixo peso. Isso torna a acurácia uma métrica pouco informativa e justifica a atenção dada a métricas como AUCPR, *recall* e precisão ao longo da análise.
+
+A tabela descritiva apresentada na seção anterior mostra que, de modo geral, as covariáveis têm valores faltantes em pequena proporção (cerca de 2% ou menos), com exceção da idade do pai, que não é informada em 66,9% dos nascimentos. Por esse motivo, a idade do pai foi transformada em um indicador de preenchimento, que também diferencia os grupos: o baixo peso ocorre em 9,8% dos nascimentos sem idade do pai informada contra 8,8% naqueles com a informação. Já as variáveis numéricas (idade da mãe, número de filhos vivos, filhos mortos, gestações anteriores e partos normais e cesáreos) têm médias praticamente iguais nos dois grupos. A idade média da mãe, por exemplo, é de 27,7 anos (DP = 6,6) entre os nascidos com peso adequado e 28,0 anos entre os de baixo peso. Isso indica que uma relação linear simples dessas variáveis com o desfecho é fraca.
+
+```{r}
+#| label: eda-dados
+
+prev_treino <- mean(treino$BAIXO_PESO == "1")
+
+rotulos <- bind_rows(
+  tibble(Variável = "Gravidez",
+         Categoria = c("1", "2", "3"),
+         Rótulo = c("Única", "Dupla", "Tripla ou mais")),
+  tibble(Variável = "Escolaridade da mãe",
+         Categoria = as.character(1:5),
+         Rótulo = c("Nenhuma", "1 a 3 anos", "4 a 7 anos", "8 a 11 anos", "12 anos ou mais")),
+  tibble(Variável = "Raça/cor da mãe",
+         Categoria = as.character(1:5),
+         Rótulo = c("Branca", "Preta", "Amarela", "Parda", "Indígena")),
+  tibble(Variável = "Estado civil da mãe",
+         Categoria = as.character(1:5),
+         Rótulo = c("Solteira", "Casada", "Viúva", "Separada/divorciada", "União estável")),
+  tibble(Variável = "Região",
+         Categoria = c("Norte", "Nordeste", "Sudeste", "Sul", "CentroOeste"),
+         Rótulo = c("Norte", "Nordeste", "Sudeste", "Sul", "Centro-Oeste")),
+  tibble(Variável = "Idade do pai preenchida",
+         Categoria = c("0", "1"),
+         Rótulo = c("Não", "Sim"))
+)
+
+variaveis_eda <- c(
+  "Gravidez"                = "GRAVIDEZ",
+  "Escolaridade da mãe"     = "ESCMAE",
+  "Raça/cor da mãe"         = "RACACORMAE",
+  "Estado civil da mãe"     = "ESTCIVMAE",
+  "Região"                  = "REGIAO",
+  "Idade do pai preenchida" = "IDADEPAI_PREENCHIDA"
+)
+
+taxa_bpn <- imap_dfr(variaveis_eda, function(var, nome) {
+  treino |>
+    mutate(Categoria = as.character(.data[[var]])) |>
+    filter(!is.na(Categoria)) |>
+    group_by(Categoria) |>
+    summarise(n = n(), taxa = mean(BAIXO_PESO == "1"), .groups = "drop") |>
+    mutate(Variável = nome)
+}) |>
+  inner_join(rotulos, by = c("Variável", "Categoria")) |>
+  mutate(Rótulo = factor(Rótulo, levels = unique(rotulos$Rótulo)))
+```
+
+```{r}
+#| label: fig-bpn-categorias
+#| fig-cap: "Proporção de baixo peso ao nascer segundo características da mãe, da gestação e região (base de Treino). A linha tracejada indica a proporção geral de BPN (9,5%); a escala do eixo horizontal varia entre os painéis."
+#| fig-height: 7
+#| fig-pos: "H"
+
+ggplot(taxa_bpn, aes(x = taxa, y = fct_rev(Rótulo))) +
+  geom_col(fill = "steelblue") +
+  geom_vline(xintercept = prev_treino, linetype = "dashed") +
+  geom_text(aes(label = scales::percent(taxa, accuracy = 0.1, decimal.mark = ",")),
+            hjust = -0.1, size = 2.8) +
+  scale_x_continuous(labels = scales::percent_format(accuracy = 1, decimal.mark = ","),
+                     expand = expansion(mult = c(0, 0.25))) +
+  facet_wrap(~ Variável, scales = "free", ncol = 2) +
+  labs(x = "Proporção de baixo peso ao nascer", y = NULL) +
+  theme_minimal()
+```
+
+A @fig-bpn-categorias mostra que a **gravidez múltipla** é, com folga, o fator mais fortemente associado ao desfecho: o baixo peso ocorre em 8,2% das gestações únicas, em 62,9% das duplas e em 95,3% das triplas ou mais. Apesar disso, gestações múltiplas representam menos de 1% dos nascimentos e respondem por cerca de 15% dos casos de baixo peso, de modo que a grande maioria dos casos (aproximadamente 85%) ocorre em gestações únicas, nas quais as demais variáveis discriminam pouco. As outras associações são graduais e de baixa magnitude. A **escolaridade** da mãe apresenta 16,2% de baixo peso entre mães sem escolaridade, 11,0% entre as com 4 a 7 anos de estudo e 8,9% entre as com 12 anos ou mais. Mães **solteiras** (10,1%) e separadas ou divorciadas (10,2%) têm proporções maiores do que casadas e em união estável (8,7% em ambos os casos). Mães **pretas** apresentam 11,0% de baixo peso, contra cerca de 9,3% entre brancas e pardas. Por fim, o **Sudeste** tem a maior proporção (10,1%) e o **Norte** a menor (8,6%). Essas diferenças são descritivas e refletem condições sociais e de acesso à saúde, e não características biológicas Além disso, com exceção da gravidez múltipla e dos extremos de escolaridade, quase todas as categorias ficam entre 8,5% e 11%, bem próximas da proporção geral. Isso antecipa que seria difícil para qualquer modelo separar bem os dois grupos usando somente essas informações.
+
+```{r}
+#| label: fig-bpn-idade
+#| fig-cap: "Proporção de baixo peso ao nascer por faixa etária da mãe (base de Treino). A linha tracejada indica a proporção geral."
+#| fig-height: 3.2
+#| fig-pos: "H"
+
+taxa_idade <- treino |>
+  filter(!is.na(IDADEMAE)) |>
+  mutate(Faixa = cut(
+    IDADEMAE,
+    breaks = c(0, 14, 19, 24, 29, 34, 39, 44, Inf),
+    labels = c("até 14", "15 a 19", "20 a 24", "25 a 29",
+               "30 a 34", "35 a 39", "40 a 44", "45 ou mais")
+  )) |>
+  group_by(Faixa) |>
+  summarise(n = n(), taxa = mean(BAIXO_PESO == "1"), .groups = "drop")
+
+ggplot(taxa_idade, aes(x = Faixa, y = taxa)) +
+  geom_col(fill = "steelblue") +
+  geom_hline(yintercept = prev_treino, linetype = "dashed") +
+  geom_text(aes(label = scales::percent(taxa, accuracy = 0.1, decimal.mark = ",")),
+            vjust = -0.4, size = 3) +
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1, decimal.mark = ","),
+                     expand = expansion(mult = c(0, 0.15))) +
+  labs(x = "Faixa etária da mãe (anos)", y = "Proporção de BPN") +
+  theme_minimal()
+```
+
+<!-- CONFERIR após renderizar: descrever aqui o formato da curva da @fig-bpn-idade (ex.: se as faixas extremas, adolescentes e 40+, têm proporção maior que as centrais). Não consegui rodar o código sem as bases .rds. -->
+
+A @fig-bpn-idade detalha como a proporção de baixo peso varia com a idade da mãe. Como as médias de idade são quase idênticas entre os grupos, qualquer efeito da idade tende a ser não linear.
 
 ```{r}
 #| label: split-recipe
@@ -470,6 +602,10 @@ teste = teste |>
 
 ```
 
+## Desempenho dos modelos
+
+Os três modelos foram ajustados em 80% da base de 2024 (1.911.283 nascimentos), avaliados no restante (20%, 477.821 nascimentos, a base de validação) e testados em todos os nascimentos de 2025 (2.456.486). As métricas AUCROC, AUCPR e *Brier Score* são calculadas sobre a probabilidade prevista e, portanto, não dependem de um ponto de corte. Já acurácia, especificidade, *recall*, precisão, F1 e prevalência de detecção dependem da classificação em "alto risco" ou "baixo risco". Para isso, o ponto de corte de cada modelo foi escolhido na base de treino como o ponto da curva ROC mais próximo do canto superior esquerdo (sensibilidade e especificidade iguais a 1), e depois mantido fixo na validação e no teste.
+
 ```{r}
 #| label: ponto-corte
 
@@ -505,6 +641,7 @@ caption = "Ponto ótimo de threshold para os modelos",
 digits = 4)
 ```
 
+Os pontos de corte ficaram entre 0,084 e 0,088, muito próximos da proporção de baixo peso na base de treino (9,5%). Isso é esperado: como o desfecho é raro e os modelos têm pouco poder discriminativo, as probabilidades previstas se concentram em torno da prevalência, e o ponto que equilibra sensibilidade e especificidade fica nessa região. As três tabelas a seguir apresentam as métricas nas bases de treino, validação e teste.
 
 ```{r}
 #| label: predict-class
@@ -546,23 +683,125 @@ teste = teste |>
 
 
 ```{r}
-kable(calculando_metricas(train),
+met_treino <- calculando_metricas(train)
+
+kable(met_treino,
 caption = paste0("Métricas de desempenho dos modelos na base de Treino - N = ", nrow(train)),
 digits = 3)
 ```
 
 ```{r}
-kable(calculando_metricas(validation),
+met_validacao <- calculando_metricas(validation)
+
+kable(met_validacao,
 caption = paste0("Métricas de desempenho dos modelos na base de Validação - N = ", nrow(validation)),
 digits = 3)
 ```
 
 ```{r}
-kable(calculando_metricas(teste),
+met_teste <- calculando_metricas(teste)
+
+kable(met_teste,
 caption = paste0("Métricas de desempenho dos modelos na base de Teste - N = ", nrow(teste)),
 digits = 3)
 ```
 
+```{r}
+#| label: fig-auc-bases
+#| fig-cap: "AUCROC e AUCPR de cada modelo nas bases de Treino, Validação e Teste."
+#| fig-height: 3.2
+#| fig-pos: "H"
+
+comparacao <- bind_rows(
+  met_treino    |> mutate(Base = "Treino"),
+  met_validacao |> mutate(Base = "Validação"),
+  met_teste     |> mutate(Base = "Teste")
+) |>
+  filter(Métrica %in% c("AUCROC", "AUCPR")) |>
+  pivot_longer(-c(Métrica, Base), names_to = "Modelo", values_to = "valor") |>
+  mutate(Base = factor(Base, levels = c("Treino", "Validação", "Teste")),
+         Métrica = factor(Métrica, levels = c("AUCROC", "AUCPR")))
+
+ggplot(comparacao, aes(x = Base, y = valor, color = Modelo, group = Modelo)) +
+  geom_line() +
+  geom_point() +
+  facet_wrap(~ Métrica, scales = "free_y") +
+  labs(x = NULL, y = "Valor da métrica", color = NULL) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+```{r}
+#| label: fig-curvas-teste
+#| fig-cap: "Curvas de desempenho dos modelos na base de Teste (2025)."
+#| fig-subcap:
+#|   - "Curva ROC"
+#|   - "Curva Precisão-Recall (a linha tracejada indica a prevalência de BPN)"
+#| layout-ncol: 2
+#| fig-width: 5
+#| fig-height: 4
+#| fig-pos: "H"
+
+colunas_pred <- c("Regressão Logística" = "BAIXO_PESO_PRED_rl",
+                  "Random Forest"       = "BAIXO_PESO_PRED_rf",
+                  "XGB"                 = "BAIXO_PESO_PRED_xgb")
+
+roc_teste <- imap_dfr(colunas_pred, function(col, nome) {
+  teste |>
+    roc_curve(truth = BAIXO_PESO, all_of(col), event_level = "second") |>
+    mutate(Modelo = nome)
+}) |>
+  mutate(fpr = round(1 - specificity, 3), tpr = round(sensitivity, 3)) |>
+  distinct(Modelo, fpr, tpr)
+
+pr_teste <- imap_dfr(colunas_pred, function(col, nome) {
+  teste |>
+    pr_curve(truth = BAIXO_PESO, all_of(col), event_level = "second") |>
+    mutate(Modelo = nome)
+}) |>
+  mutate(recall = round(recall, 3), precision = round(precision, 3)) |>
+  distinct(Modelo, recall, precision)
+
+prev_teste <- mean(teste$BAIXO_PESO == "1")
+
+ggplot(roc_teste, aes(x = fpr, y = tpr, color = Modelo)) +
+  geom_path() +
+  geom_abline(linetype = "dashed", color = "grey50") +
+  coord_equal() +
+  labs(x = "1 - Especificidade", y = "Sensibilidade (Recall)", color = NULL) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+ggplot(pr_teste, aes(x = recall, y = precision, color = Modelo)) +
+  geom_path() +
+  geom_hline(yintercept = prev_teste, linetype = "dashed", color = "grey50") +
+  labs(x = "Recall", y = "Precisão", color = NULL) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+**Treino e validação.** As métricas de treino e validação são praticamente idênticas para os três modelos (diferenças de no máximo 0,002), sem sinal de sobreajuste na divisão aleatória de 2024. Nessas duas bases a Random Forest foi a melhor em todas as métricas de discriminação (AUCROC de 0,685 e AUCPR de 0,30), seguida pelo XGBoost (0,650 e 0,26) e pela Regressão Logística (0,625 e 0,24). Essa avaliação, porém, tem uma limitação: como validação e treino são amostras do mesmo ano, padrões específicos de 2024 aprendidos pelo modelo estão presentes nas duas bases e não são detectados.
+
+**Teste.** Na base de 2025 a classificação dos modelos muda (@fig-auc-bases). O XGBoost passa a ter a maior AUCROC (0,648) e a maior AUCPR (0,253), seguido de perto pela Random Forest (0,643 e 0,249) e, mais distante, pela Regressão Logística (0,627 e 0,240). A Random Forest perde 0,042 de AUCROC e 0,052 de AUCPR em relação à validação, enquanto o XGBoost e a Regressão Logística permanecem estáveis. Como a Random Forest não apresentou diferença entre treino e validação, não se trata do sobreajuste clássico. Uma hipótese é que o modelo tenha capturado regularidades próprias de 2024, compartilhadas por treino e validação mas ausentes em 2025 (por exemplo, por mudanças no perfil ou no preenchimento das variáveis entre os anos), enquanto o XGBoost, com *learning rate* baixo e amostragem das observações a cada árvore, e a Regressão Logística, mais restrita, são menos sensíveis a isso. Não investigamos essa hipótese; o que os resultados mostram é que a vantagem da Random Forest não se manteve fora da amostra. A estabilidade da prevalência de detecção (por volta de 0,40 para o XGBoost e 0,41 para a Regressão Logística nas três bases) indica que os pontos de corte continuaram adequados em 2025, e que a perda da Random Forest está na capacidade de ordenar os casos, não na calibração do ponto de corte.
+
+**Diferenças entre os métodos.** No teste, XGBoost e Random Forest ficam praticamente empatados: as diferenças são de 0,005 na AUCROC e 0,004 na AUCPR, o *Brier Score* é igual (0,076) e o F1 também (0,216). A diferença está em *como* cada um opera no ponto de corte escolhido. O XGBoost classifica 40,2% das gestações como de alto risco e obtém *recall* de 0,580, enquanto a Random Forest classifica 37,5% e obtém *recall* de 0,549, porém com maior especificidade (0,642 contra 0,616) e, consequentemente, maior acurácia (0,634 contra 0,613). A Regressão Logística é inferior nas métricas de discriminação, mas por uma margem pequena (cerca de 0,02 de AUCROC em relação ao XGBoost) e com a vantagem de ser o modelo mais simples e interpretável.
+
+**Interpretação das métricas.** O nível geral de desempenho é baixo:
+
+- *AUCROC* de 0,63 a 0,65 significa que, sorteando um nascimento de baixo peso e um de peso adequado, o modelo atribui risco maior ao de baixo peso em cerca de 63% a 65% das vezes; 50% corresponde a um modelo aleatório.
+- *AUCPR* deve ser lida em relação à sua referência, que é a prevalência (0,092 no teste). Os valores de 0,24 a 0,25 equivalem a cerca de 2,7 vezes essa referência: existe algum sinal, mas pequeno.
+- *Brier Score* de 0,076 deve ser comparado com 0,083 (= 0,092 × 0,908), o valor obtido por um modelo que prevê sempre a prevalência. A melhora é de cerca de 9%.
+- *Acurácia* de 0,60 a 0,63 é enganosa: um modelo que classificasse todos os nascimentos como peso adequado teria acurácia de 0,908 no teste. Os modelos têm acurácia menor porque o ponto de corte privilegia a detecção dos casos de baixo peso.
+- *Recall* de 0,55 a 0,58 significa que pouco mais da metade dos nascimentos de baixo peso é identificada, e *precisão* de aproximadamente 0,13 significa que, a cada 100 gestações classificadas como de alto risco, apenas cerca de 13 realmente terão baixo peso (1,4 a 1,5 vezes a prevalência), ou seja, cerca de 87 alarmes são falsos. Como 38% a 41% das gestações são sinalizadas, o modelo não seria viável como filtro para intervenções de maior custo.
+
+**Melhor modelo.** Considerando o desempenho em dados de um ano novo, o **XGBoost** foi o melhor modelo, com maior AUCROC, AUCPR e *recall*, e empate técnico com a Random Forest em F1 e *Brier Score*. A escolha se baseia, portanto, em uma vantagem pequena sobre a Random Forest, e a Regressão Logística permanece como alternativa competitiva dada a sua simplicidade e estabilidade. No entanto, acredito que em nenhum dos casos o desempenho é suficiente para uso clínico.
+
 # Conclusão
 
-A proposta de desenvolver um modelo de \textit{Machine Learning} capaz de prever o risco de baixo peso ao nascer utilizando a base de dados do SINASC não foi concluído de forma satisfatória, uma vez que o modelo criado carece de capacidade preditiva no desfecho de interesse. Utilizar o DATASUS limitou o tipo de variável disponível para o desenvolvimento, indicando que somente variáveis demográficas não são suficientes para a criação de um modelo preditivo.
+Este trabalho teve como objetivo desenvolver um modelo capaz de estimar, a partir de variáveis disponíveis no SINASC e coletadas antes do parto, a probabilidade de baixo peso ao nascer. Foram comparados Regressão Logística, Random Forest e XGBoost, treinados com os nascimentos de 2024 e testados com os de 2025, utilizando um ponto de corte ajustado para cada modelo em vez de técnicas de balanceamento.
+
+O objetivo não foi alcançado de forma satisfatória. O melhor modelo na base de teste, o XGBoost, obteve AUCROC de 0,648 e AUCPR de 0,253 (contra uma referência de 0,092), com *recall* de 0,58 e precisão de 0,13, classificando 40% das gestações como de alto risco. Esse desempenho indica capacidade preditiva muito limitada. A análise exploratória já apontava nesse sentido: exceto pela gravidez múltipla, que responde por apenas cerca de 15% dos casos, as variáveis demográficas e obstétricas disponíveis diferenciam pouco os dois grupos. Como o SINASC não traz informações clínicas e comportamentais conhecidas como determinantes do baixo peso, como estado nutricional da mãe, tabagismo, consumo de álcool, hipertensão e histórico de prematuridade, os resultados sugerem que apenas variáveis demográficas não são suficientes para um modelo preditivo útil.
+
+Um segundo resultado diz respeito à avaliação dos modelos. A Random Forest parecia a melhor opção em treino e validação, mas perdeu essa posição na base de 2025, enquanto XGBoost e Regressão Logística se mantiveram estáveis. Isso reforça a importância de validar o modelo em um período posterior ao do treino, e não apenas em uma amostra aleatória do mesmo ano.
+
+Entre as limitações, destacam-se o uso de hiperparâmetros fixos, sem ajuste, a escolha do ponto de corte pela distância ao canto da curva ROC, que não considera os custos de falsos positivos e falsos negativos, a imputação simples dos valores faltantes e a ausência de intervalos de confiança para as métricas. Como próximos passos, sugerem-se a inclusão de variáveis clínicas de outras fontes de dados, o ajuste de hiperparâmetros com validação temporal, a escolha do ponto de corte com base em critérios de custo e capacidade assistencial, a verificação da calibração das probabilidades e a investigação das mudanças entre 2024 e 2025 que podem explicar a queda da Random Forest.
